@@ -19,7 +19,7 @@
  *
  * This file contains plugin entries for several visualization post plugins.
  *
- * $Id: visualizations.c,v 1.7 2003/10/23 20:12:35 mroi Exp $
+ * $Id: visualizations.c,v 1.8 2003/10/30 22:40:53 mroi Exp $
  */
 
 #ifdef HAVE_CONFIG_H
@@ -28,6 +28,8 @@
 
 #include "xine_internal.h"
 #include "post.h"
+
+#include "visualizations.h"
 
 
 void *oscope_init_plugin(xine_t *xine, void *data);
