@@ -17,7 +17,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA
  *
- * $Id: demux_mpeg.c,v 1.26 2001/07/14 13:56:10 guenter Exp $
+ * $Id: demux_mpeg.c,v 1.27 2001/07/24 16:09:22 joachim_koenig Exp $
  *
  * demultiplexer for mpeg 1/2 program streams
  * reads streams of variable blocksizes
@@ -683,7 +683,7 @@ static int demux_mpeg_open(demux_plugin_t *this_gen,
 	    }
 	  }
 	  break;
-	  
+#if 0	  
 	case 0xe0:
 	  if((buf[6] & 0xc0) != 0x80) {
 	    uint32_t pckbuf ;
@@ -695,7 +695,7 @@ static int demux_mpeg_open(demux_plugin_t *this_gen,
 	    }
 	  }
 	  break;
-	  
+#endif	  
 	}
       }
     }
