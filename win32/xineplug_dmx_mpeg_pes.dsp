@@ -94,7 +94,7 @@ LINK32=link.exe
 # PROP Default_Filter "cpp;c;cxx;rc;def;r;odl;idl;hpj;bat"
 # Begin Source File
 
-SOURCE=..\src\demuxers\demux_pes.c
+SOURCE=..\src\demuxers\demux_mpeg_pes.c
 # End Source File
 # End Group
 # Begin Group "Dll Defs"
