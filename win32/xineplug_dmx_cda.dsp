@@ -96,6 +96,10 @@ LINK32=link.exe
 
 SOURCE=..\src\demuxers\demux_cdda.c
 # End Source File
+# Begin Source File
+
+SOURCE=..\src\demuxers\group_audio.c
+# End Source File
 # End Group
 # Begin Group "Dll Defs"
 
