@@ -18,7 +18,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA
  *
- * $Id: dvdnav_internal.h,v 1.9 2003/03/29 13:19:09 mroi Exp $
+ * $Id: dvdnav_internal.h,v 1.10 2003/04/29 15:58:30 jcdutton Exp $
  *
  */
 
@@ -166,12 +166,19 @@ struct dvdnav_s {
 #ifdef __GNUC__
 #define printerrf(format, args...) snprintf(this->err_str, MAX_ERR_LEN, format, ## args);
 #else
+#ifdef _MSC_VER
+#define printerrf(str) snprintf(this->err_str, MAX_ERR_LEN, str);
+#else
 #define printerrf(...) snprintf(this->err_str, MAX_ERR_LEN, __VA_ARGS__);
+#endif /* WIN32 */
 #endif
 #define printerr(str) strncpy(this->err_str, str, MAX_ERR_LEN);
 
 /* Save my typing */
 #define S_ERR DVDNAV_STATUS_ERR
+
+#ifndef _MSC_VER
 #define S_OK  DVDNAV_STATUS_OK
+#endif /* MSC_VER */
 
 #endif /* DVDNAV_INTERNAL_H_INCLUDED */
