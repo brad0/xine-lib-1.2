@@ -17,7 +17,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA
  *
- * $Id: audio_filters.c,v 1.1 2004/07/26 22:23:34 miguelfreitas Exp $
+ * $Id: audio_filters.c,v 1.2 2004/07/27 17:59:58 mroi Exp $
  *
  * catalog for audio filter plugins
  */
@@ -27,10 +27,10 @@
 #include "xineutils.h"
 #include "post.h"
 
-void *upmix_init_plugin(xine_t *xine, void *data);
-post_info_t upmix_special_info = { XINE_POST_TYPE_AUDIO_FILTER };
+#include "audio_filters.h"
 
-void *stretch_init_plugin(xine_t *xine, void *data);
+
+post_info_t upmix_special_info   = { XINE_POST_TYPE_AUDIO_FILTER };
 post_info_t stretch_special_info = { XINE_POST_TYPE_AUDIO_FILTER };
 
 
