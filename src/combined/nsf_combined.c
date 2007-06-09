@@ -21,9 +21,7 @@
  */
 
 #include "xine_internal.h"
-
-void *decoder_nsf_init_plugin (xine_t *xine, void *data);
-void *demux_nsf_init_plugin (xine_t *xine, void *data);
+#include "nsf_combined.h"
 
 static const demuxer_info_t demux_info_nsf = {
   10                       /* priority */
