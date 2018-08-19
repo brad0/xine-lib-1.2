@@ -18,6 +18,11 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110, USA
  */
 
+#include <errno.h>
+#include <sys/ioctl.h>
+
+#include "video_out_dxr3.h"
+
 /* For compatibility with em8300 < 0.18.0 */
 int dxr3_compat_ioctl (int fd, int rq, void *arg)
 {
