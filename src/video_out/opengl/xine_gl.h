@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2018 the xine project
- * Copyright (C) 2018 Petri Hintukainen <phintuka@users.sourceforge.net>
+ * Copyright (C) 2018-2019 the xine project
+ * Copyright (C) 2018-2019 Petri Hintukainen <phintuka@users.sourceforge.net>
  *
  * This file is part of xine, a free video player.
  *
@@ -19,6 +19,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA.
  *
  * xine_gl.h, Interface between OpenGL and native windowing system
+ *
+ * GL provider API, used in vo drivers
  *
  */
 
@@ -41,5 +43,10 @@ struct xine_gl {
 
   void (*dispose)          (xine_gl_t **);
 };
+
+xine_gl_t *_x_load_gl(xine_t *xine, unsigned visual_type, const void *visual, unsigned flags);
+
+/* flags */
+#define XINE_GL_API_OPENGL     0x0001
 
 #endif /* XINE_GL_H_ */
