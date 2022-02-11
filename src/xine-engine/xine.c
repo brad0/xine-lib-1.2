@@ -2025,9 +2025,12 @@ static int open_internal (xine_stream_private_t *stream, const char *mrl, input_
   }
 
   no_cache = no_cache || (stream->s.input_plugin->get_capabilities (stream->s.input_plugin) & INPUT_CAP_NO_CACHE);
-  if( !no_cache )
+  if( !no_cache ) {
     /* enable buffered input plugin (request optimizer) */
-    stream->s.input_plugin = _x_cache_plugin_get_instance (&stream->s);
+    input_plugin_t *cache_plugin = _x_cache_plugin_get_instance (&stream->s);
+    if (cache_plugin)
+      stream->s.input_plugin = cache_plugin;
+  }
 
   /* Let the plugin request a specific demuxer (if the user hasn't).
    * This overrides find-by-content & find-by-extension.
