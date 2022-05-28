@@ -28,6 +28,7 @@
 #include <unistd.h>
 #include <string.h>
 #include <errno.h>
+#include <pthread.h>
 
 #define LOG_MODULE "input_hls"
 #define LOG_VERBOSE
@@ -77,7 +78,7 @@ typedef struct {
   uint32_t len;
 } hls_byterange_t;
 
-typedef struct {
+typedef struct hls_input_plugin_s {
   input_plugin_t    input_plugin;
   xine_stream_t    *stream;
   xine_nbc_t       *nbc;
@@ -85,8 +86,19 @@ typedef struct {
   uint32_t          caps1;
   int               last_err;
 
+  struct hls_input_plugin_s *main_input;
   unsigned int      side_index; /** << 0 .. 3 */
   unsigned int      num_sides;
+
+  struct {
+    pthread_mutex_t mutex;
+    time_t          avail_start, play_start; /** << seconds since 1970 */
+    struct timespec play_systime;
+    int             lag;  /** pts */
+    uint32_t        type;
+    int             init;
+    int             refs;
+  }                 sync;  /** set by main input, used by sides */
 
   struct {
     /** The intelligent seek manager. */
@@ -114,16 +126,21 @@ typedef struct {
     LIST_LIVE_REGET
   }                 list_type;
   uint32_t          list_seq;
-  uint32_t          items_num;
   uint32_t          prev_size1; /** << the actual preview bytes, for INPUT_OPTIONAL_DATA_[SIZED]_PREVIEW. */
   uint32_t          prev_size2; /** << for read (), 0 after leaving that range. */
   struct timespec   frag_dur;   /** << != 0 if fixed duration live frags */
   struct timespec   next_stop;  /** << live timeline emulation */
   int               rewind;     /** << seconds */
+
 #define HLS_MAX_ITEMS 20
-  uint32_t          items_mrl[HLS_MAX_ITEMS];
-  uint32_t          items_group[HLS_MAX_ITEMS];
-  multirate_pref_t  items[HLS_MAX_ITEMS];
+  struct {
+    uint32_t        num;
+    uint32_t        mrl[HLS_MAX_ITEMS];
+    uint32_t        group[HLS_MAX_ITEMS];
+    uint32_t        ref[HLS_MAX_ITEMS];
+    multirate_pref_t pref[HLS_MAX_ITEMS];
+  }                 items;
+
   const char       *list_strtype;
   const char       *list_strseq;
   hls_byterange_t   list_rangeinit;
@@ -131,6 +148,7 @@ typedef struct {
   char              list_mrl[HLS_MAX_MRL];
   char              item_mrl[HLS_MAX_MRL];
   char              prev_item_mrl[HLS_MAX_MRL];
+  char              side_mrl[1][HLS_MAX_MRL];
   size_t            bump_pos;
   size_t            bump_size;
   uint32_t          bump_seq;
@@ -643,7 +661,7 @@ static int hls_input_load_list (hls_input_plugin_t *this) {
   _x_freep (&this->frag.input_offs);
   xine_mfrag_list_close (&this->frag.list);
   this->frag.num = 0;
-  this->items_num = 0;
+  this->items.num = 0;
 
   {
     off_t s = this->in1->get_length (this->in1);
@@ -830,62 +848,64 @@ static int hls_input_load_list (hls_input_plugin_t *this) {
             line += 18;
             xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
               LOG_MODULE ".%u: item #%u: %s.\n", this->side_index, (unsigned int)n, line);
-            this->items[n].bitrate = 0;
-            this->items[n].video_width = 0;
-            this->items[n].video_height = 0;
-            this->items[n].lang[0] = 0;
+            this->items.pref[n].bitrate = 0;
+            this->items.pref[n].video_width = 0;
+            this->items.pref[n].video_height = 0;
+            this->items.pref[n].lang[0] = 0;
             hls_reset_args (args);
             hls_parse_args (args, &line);
-            this->items_group[n] = args[HLS_A_AUDIO] ? args[HLS_A_AUDIO] - this->list_buf : 0;
+            this->items.ref[n] = args[HLS_A_AUDIO] ? args[HLS_A_AUDIO] - this->list_buf : 0;
             if (args[HLS_A_BANDWIDTH])
-              this->items[n].bitrate = str2uint32 (&args[HLS_A_BANDWIDTH]);
+              this->items.pref[n].bitrate = str2uint32 (&args[HLS_A_BANDWIDTH]);
             if (args[HLS_A_RESOLUTION]) {
               line = args[HLS_A_RESOLUTION];
-              this->items[n].video_width = str2uint32 (&line);
+              this->items.pref[n].video_width = str2uint32 (&line);
               if ((*line & 0xdf) == 'X') {
                 line += 1;
-                this->items[n].video_height = str2uint32 (&line);
+                this->items.pref[n].video_height = str2uint32 (&line);
               }
             }
             if (args[HLS_A_LANGUAGE]) {
               line = args[HLS_A_LANGUAGE];
-              if ((this->items[n].lang[0] = line[0])) {
-                if ((this->items[n].lang[1] = line[1])) {
-                  if ((this->items[n].lang[2] = line[2]))
-                    this->items[n].lang[3] = 0;
+              if ((this->items.pref[n].lang[0] = line[0])) {
+                if ((this->items.pref[n].lang[1] = line[1])) {
+                  if ((this->items.pref[n].lang[2] = line[2]))
+                    this->items.pref[n].lang[3] = 0;
                 }
               }
             }
           }
         } else if ((llen > 13) && !strncasecmp (line + 4, "-X-MEDIA:", 9)) {
           line += 13;
+          xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
+            LOG_MODULE ".%u: item #%u: %s.\n", this->side_index, (unsigned int)n, line);
           hls_reset_args (args);
           hls_parse_args (args, &line);
           if (args[HLS_A_URI] && (n < HLS_MAX_ITEMS)) {
-            this->items_mrl[n] = args[HLS_A_URI] - this->list_buf;
-            this->items_group[n] = args[HLS_A_GROUP_ID] ? args[HLS_A_GROUP_ID] - this->list_buf : 0;
-            this->items[n].bitrate = args[HLS_A_BANDWIDTH] ? str2uint32 (&args[HLS_A_BANDWIDTH]) : 0;
+            this->items.mrl[n] = args[HLS_A_URI] - this->list_buf;
+            this->items.group[n] = args[HLS_A_GROUP_ID] ? args[HLS_A_GROUP_ID] - this->list_buf : 0;
+            this->items.pref[n].bitrate = args[HLS_A_BANDWIDTH] ? str2uint32 (&args[HLS_A_BANDWIDTH]) : 0;
             if (args[HLS_A_RESOLUTION]) {
               line = args[HLS_A_RESOLUTION];
-              this->items[n].video_width = str2uint32 (&line);
+              this->items.pref[n].video_width = str2uint32 (&line);
               if ((*line & 0xdf) == 'X') {
                 line += 1;
-                this->items[n].video_height = str2uint32 (&line);
+                this->items.pref[n].video_height = str2uint32 (&line);
               }
             } else {
-              this->items[n].video_width = 0;
-              this->items[n].video_height = 0;
+              this->items.pref[n].video_width = 0;
+              this->items.pref[n].video_height = 0;
             }
             if (args[HLS_A_LANGUAGE]) {
               line = args[HLS_A_LANGUAGE];
-              if ((this->items[n].lang[0] = line[0])) {
-                if ((this->items[n].lang[1] = line[1])) {
-                  if ((this->items[n].lang[2] = line[2]))
-                    this->items[n].lang[3] = 0;
+              if ((this->items.pref[n].lang[0] = line[0])) {
+                if ((this->items.pref[n].lang[1] = line[1])) {
+                  if ((this->items.pref[n].lang[2] = line[2]))
+                    this->items.pref[n].lang[3] = 0;
                 }
               }
             } else {
-              this->items[n].lang[0] = 0;
+              this->items.pref[n].lang[0] = 0;
             }
             n++;
           }
@@ -893,10 +913,10 @@ static int hls_input_load_list (hls_input_plugin_t *this) {
       } else if ((llen >= 1) && (line[0] != '#')) {
         /* mrl */
         if (n < HLS_MAX_ITEMS)
-          this->items_mrl[n++] = line - this->list_buf;
+          this->items.mrl[n++] = line - this->list_buf;
       }
     }
-    this->items_num = n;
+    this->items.num = n;
     return 2;
   }
 
@@ -1275,19 +1295,42 @@ static void hls_input_dispose (input_plugin_t *this_gen) {
   hls_input_plugin_t *this = (hls_input_plugin_t *)this_gen;
   if (!this)
     return;
+
   if (this->in1) {
     _x_free_input_plugin (this->stream, this->in1);
     this->in1 = NULL;
   }
+
   if (this->nbc) {
     xine_nbc_close (this->nbc);
     this->nbc = NULL;
   }
+
   xine_mfrag_list_close (&this->frag.list);
   _x_freep (&this->list_buf);
   this->frag.mrl_offs = NULL;
   _x_freep (&this->frag.input_offs);
-  free (this);
+
+  if (this->side_index) {
+    hls_input_plugin_t *main_input = this->main_input;
+    this->sync.refs = 0;
+    free (this);
+    this = main_input;
+  }
+
+  if (this->sync.init) {
+    pthread_mutex_lock (&this->sync.mutex);
+    if (--this->sync.refs == 0) {
+      pthread_mutex_unlock (&this->sync.mutex);
+      pthread_mutex_destroy (&this->sync.mutex);
+      free (this);
+    } else {
+      pthread_mutex_unlock (&this->sync.mutex);
+    }
+  } else {
+    if (--this->sync.refs == 0)
+      free (this);
+  }
 }
 
 static int hls_input_open (input_plugin_t *this_gen) {
@@ -1300,6 +1343,13 @@ static int hls_input_open (input_plugin_t *this_gen) {
   hls_input_class_t  *cls  = (hls_input_class_t *)this->input_plugin.input_class;
   int try;
 
+  if (this->side_index > 0) {
+    strcpy (this->list_mrl, this->side_mrl[this->side_index - 1]);
+    strcpy (this->item_mrl, this->side_mrl[this->side_index - 1]);
+    if (!hls_input_switch_mrl (this))
+      return 0;
+  }
+
   for (try = 8; try > 0; try--) {
     int n;
 
@@ -1309,7 +1359,7 @@ static int hls_input_open (input_plugin_t *this_gen) {
     if (n != 2)
       return 0;
 
-    n = multirate_autoselect (&cls->pref, this->items, this->items_num);
+    n = multirate_autoselect (&cls->pref, this->items.pref, this->items.num);
     if (n < 0) {
       xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
         LOG_MODULE ".%u: no auto selected item.\n", this->side_index);
@@ -1317,12 +1367,39 @@ static int hls_input_open (input_plugin_t *this_gen) {
     }
     xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
       LOG_MODULE ".%u: auto selected item #%d.\n", this->side_index, n);
-    _x_merge_mrl (this->item_mrl, HLS_MAX_MRL, this->list_mrl, this->list_buf + this->items_mrl[n]);
+    _x_merge_mrl (this->item_mrl, HLS_MAX_MRL, this->list_mrl, this->list_buf + this->items.mrl[n]);
     xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
       LOG_MODULE ".%u: trying %s.\n", this->side_index, this->item_mrl);
     if (!hls_input_switch_mrl (this))
       return 0;
     strcpy (this->list_mrl, this->item_mrl);
+
+    if ((this->side_index == 0) && this->items.ref[n] && (this->num_sides < 2)) {
+      int all, group;
+      uint32_t l;
+      all = multirate_audio_autoselect (&cls->pref, this->items.pref, this->items.num);
+      /* hide sound of wrong group from multirate_audio_autoselect (). */
+      for (l = 0; l < this->items.num; l++) {
+        if ((this->items.pref[l].video_width | this->items.pref[l].video_height))
+          continue;
+        if (this->items.group[l] && strcmp (this->list_buf + this->items.ref[n], this->list_buf + this->items.group[l]))
+          this->items.pref[l].video_width = 1;
+      }
+      group = multirate_audio_autoselect (&cls->pref, this->items.pref, this->items.num);
+      if (group < 0)
+        group = all;
+      if (group >= 0) {
+        xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
+          LOG_MODULE ".%u: auto selected separate audio #%d.\n", this->side_index, group);
+        _x_merge_mrl (this->side_mrl[this->num_sides - 1], HLS_MAX_MRL, this->list_mrl, this->list_buf + this->items.mrl[group]);
+        this->num_sides++;
+      }
+    }
+  }
+
+  if ((this->num_sides > 1) && !this->sync.init) {
+    pthread_mutex_init (&this->sync.mutex, NULL);
+    this->sync.init = 1;
   }
 
   if (try <= 0) {
@@ -1382,6 +1459,69 @@ static int hls_input_open (input_plugin_t *this_gen) {
   return 1;
 }
 
+static input_plugin_t *hls_get_side (hls_input_plugin_t *this, int side_index) {
+  hls_input_plugin_t *side_input;
+
+  if (this->side_index)
+    return NULL;
+  if ((side_index < 1) || (side_index >= (int)this->num_sides))
+    return NULL;
+  side_input = malloc (sizeof (*side_input));
+  if (!side_input)
+    return NULL;
+
+  /* clone everything */
+  *side_input = *this;
+
+  /* sync */
+  if (this->sync.init) {
+    pthread_mutex_lock (&this->sync.mutex);
+    this->sync.refs++;
+    pthread_mutex_unlock (&this->sync.mutex);
+  } else {
+    this->sync.refs++;
+  }
+  memset (&side_input->sync.mutex, 0, sizeof (side_input->sync.mutex));
+  side_input->sync.init = 0;
+  side_input->sync.refs = 1;
+
+  /* detach */
+  side_input->side_index = side_index;
+  side_input->in1 = NULL;
+  side_input->caps1 = 0;
+  side_input->list_buf = NULL;
+  side_input->list_bsize = 0;
+  side_input->frag.input_offs = NULL;
+  side_input->frag.mrl_offs = NULL;
+  side_input->frag.pos = 0;
+  side_input->frag.size = 0;
+  side_input->frag.pts = 0;
+  side_input->frag.num = 0;
+  side_input->frag.current = 0;
+  side_input->frag.list = NULL;
+  xine_mfrag_list_open (&side_input->frag.list);
+  side_input->pos = 0;
+  side_input->list_seq = 1;
+  side_input->prev_size1 = 0;
+  side_input->prev_size2 = 0;
+  side_input->items.num = 0;
+  side_input->list_strtype = NULL;
+  side_input->list_strseq = NULL;
+  side_input->list_mrl[0] = 0;
+  side_input->item_mrl[0] = 0;
+  side_input->prev_item_mrl[0] = 0;
+
+  side_input->stream = xine_get_side_stream (this->stream, side_index);
+  if (!side_input->stream) {
+    free (side_input->list_buf);
+    free (side_input);
+    return NULL;
+  }
+  side_input->nbc = xine_nbc_init (side_input->stream);
+
+  return &side_input->input_plugin;
+}
+  
 static int hls_input_get_optional_data (input_plugin_t *this_gen, void *data, int data_type) {
   hls_input_plugin_t *this = (hls_input_plugin_t *)this_gen;
 
@@ -1435,6 +1575,20 @@ static int hls_input_get_optional_data (input_plugin_t *this_gen, void *data, in
         memcpy (data, &d, sizeof (d));
         return INPUT_OPTIONAL_SUCCESS;
       }
+
+    case INPUT_OPTIONAL_DATA_SIDE:
+      if (!data)
+        return INPUT_OPTIONAL_UNSUPPORTED;
+      {
+        int side_index;
+        input_plugin_t *side_input;
+        memcpy (&side_index, data, sizeof (side_index));
+        side_input = hls_get_side (this, side_index);
+        if (!side_input)
+          return INPUT_OPTIONAL_UNSUPPORTED;
+        memcpy (data, &side_input, sizeof (side_input));
+      }
+      return INPUT_OPTIONAL_SUCCESS;
 
     case INPUT_OPTIONAL_DATA_FRAGLIST:
       if (!data)
@@ -1491,6 +1645,9 @@ static input_plugin_t *hls_input_get_instance (input_class_t *cls_gen, xine_stre
 
 #ifndef HAVE_ZERO_SAFE_MEM
   this->side_index   = 0;
+  this->sync.lag     = 0;
+  this->sync.type    = 0;
+  this->sync.init    = 0;
   this->caps1        = 0;
   this->last_err     = 0;
   this->frag.list    = NULL;
@@ -1500,7 +1657,7 @@ static input_plugin_t *hls_input_get_instance (input_class_t *cls_gen, xine_stre
   this->frag.num     = 0;
   this->list_buf     = NULL;
   this->list_bsize   = 0;
-  this->items_num    = 0;
+  this->items.num    = 0;
   this->prev_size1   = 0;
   this->prev_size2   = 0;
   this->frag_dur.tv_sec  = 0;
@@ -1509,10 +1666,12 @@ static input_plugin_t *hls_input_get_instance (input_class_t *cls_gen, xine_stre
   this->next_stop.tv_nsec = 0;
   this->rewind       = 0;
   this->prev_item_mrl[0] = 0;
+  this->side_mrl[0][0] = 0;
 #endif
 
   this->stream = stream;
   this->in1    = in1;
+  this->main_input = this;
   this->num_sides = 1;
   this->frag.current = HLS_NO_FRAGMENT;
 
