@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2021 the xine project
+ * Copyright (C) 2021-2022 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -50,7 +50,6 @@
 #include "input_helper.h"
 #include "group_network.h"
 #include "multirate_pref.c"
-#include "net_buf_ctrl.h"
 
 typedef struct {
   input_class_t     input_class;
@@ -1089,7 +1088,7 @@ static void mpd_input_dispose (input_plugin_t *this_gen) {
     return;
 
   if (this->nbc) {
-    nbc_close (this->nbc);
+    xine_nbc_close (this->nbc);
     this->nbc = NULL;
   }
   if (this->in1) {
@@ -1263,7 +1262,7 @@ static input_plugin_t *mpd_get_side (mpd_input_plugin_t *this, int side_index) {
     free (side_input);
     return NULL;
   }
-  side_input->nbc = nbc_init (side_input->stream);
+  side_input->nbc = xine_nbc_init (side_input->stream);
 
   return &side_input->input_plugin;
 }
@@ -1430,7 +1429,7 @@ static input_plugin_t *mpd_input_get_instance (input_class_t *cls_gen, xine_stre
   this->input_plugin.dispose            = mpd_input_dispose;
   this->input_plugin.input_class        = &cls->input_class;
 
-  this->nbc = stream ? nbc_init (stream) : NULL;
+  this->nbc = stream ? xine_nbc_init (stream) : NULL;
 
   return &this->input_plugin;
 }

@@ -51,7 +51,6 @@
 #include <xine/xineutils.h>
 #include <xine/input_plugin.h>
 #include "tls/xine_tls.h"
-#include "net_buf_ctrl.h"
 #include "group_network.h"
 #include "http_helper.h"
 #include "input_helper.h"
@@ -142,7 +141,7 @@ typedef struct {
   xine_stream_t   *stream;
   xine_t          *xine;
 
-  nbc_t           *nbc;
+  xine_nbc_t      *nbc;
 
   off_t            curpos;
   uint64_t         contentlength;
@@ -1093,7 +1092,7 @@ static void http_plugin_dispose (input_plugin_t *this_gen ) {
   sbuf_reset (this);
 
   if (this->nbc) {
-    nbc_close (this->nbc);
+    xine_nbc_close (this->nbc);
     this->nbc = NULL;
   }
 
@@ -1923,7 +1922,7 @@ static input_plugin_t *http_class_get_instance (input_class_t *cls_gen, xine_str
   this->num_msgs = -1;
   this->stream = stream;
   this->xine   = cls->xine;
-  this->nbc = stream ? nbc_init (stream) : NULL;
+  this->nbc = stream ? xine_nbc_init (stream) : NULL;
   sbuf_init (this);
 
   if (cls->head_dump_name && cls->head_dump_name[0]) {
