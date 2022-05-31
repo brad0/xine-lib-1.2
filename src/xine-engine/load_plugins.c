@@ -1488,7 +1488,10 @@ static void load_plugin_list (xine_t *this, const char *filename, xine_sarray_t 
     if (skip)
       continue;
 
-    if ((value = strchr (line, '='))) {
+    line[lsize] = '=';
+    value = line + xine_find_byte (line, '=');
+    line[lsize] = 0;
+    if (*value == '=') {
       typedef enum {
         _K_NONE = 0,
         _K_cache_catalog_version,

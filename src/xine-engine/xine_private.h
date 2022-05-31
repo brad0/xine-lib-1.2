@@ -64,6 +64,36 @@
 
 EXTERN_C_START
 
+static inline uint32_t xine_find_byte (const char *s, uint32_t byte) {
+  const uint32_t eor = ~((byte << 24) | (byte << 16) | (byte << 8) | byte);
+  const uint32_t left = (uintptr_t)s & 3;
+  const uint32_t *p = (const uint32_t *)(s - left);
+  static const union {
+    uint8_t b[4];
+    uint32_t v;
+  } mask[7] = {
+    {{0xff, 0xff, 0xff, 0xff}},
+    {{0x00, 0xff, 0xff, 0xff}},
+    {{0x00, 0x00, 0xff, 0xff}},
+    {{0x00, 0x00, 0x00, 0xff}},
+    {{0xff, 0x00, 0x00, 0x00}},
+    {{0x00, 0xff, 0x00, 0x00}},
+    {{0x00, 0x00, 0xff, 0x00}}
+  };
+  uint32_t w = (*p++ ^ eor) & mask[left].v;
+  while (1) {
+    w = w & 0x80808080 & ((w & 0x7f7f7f7f) + 0x01010101);
+    if (w)
+      break;
+    w = *p++ ^ eor;
+  }
+  return ((const char *)p - s)
+    - ((w & mask[4].v) ? 4
+     : (w & mask[5].v) ? 3
+     : (w & mask[6].v) ? 2
+     : 1);
+}
+
 /* HAVE_ATOMIC_VARS: 0 = none, 1 = stdatomic.h, 2 = __atomic_*, 3 = __sync_* */
 #if (HAVE_ATOMIC_VARS > 0)
 #  if (HAVE_ATOMIC_VARS == 1)

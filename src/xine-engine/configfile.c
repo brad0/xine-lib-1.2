@@ -1562,6 +1562,8 @@ void xine_config_load (xine_t *xine, const char *filename) {
 
       if (!line)
         break;
+      if (!line[0])
+        continue;
 
       /* skip comments */
       if (line[0] == '#')
@@ -1581,9 +1583,11 @@ void xine_config_load (xine_t *xine, const char *filename) {
           continue;
         }
       }
-      
-      value = strchr (line, ':');
-      if (value) {
+
+      line[lsize] = ':';
+      value = line + xine_find_byte (line, ':');
+      line[lsize] = 0;
+      if (*value == ':') {
         cfg_entry_t *entry;
         size_t klen = value - line;
 
@@ -2411,3 +2415,4 @@ int _x_config_change_opt(config_values_t *config, const char *opt) {
   free(key);
   return handled;
 }
+
