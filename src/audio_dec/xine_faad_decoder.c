@@ -49,14 +49,10 @@
 
 #define FAAD_MIN_STREAMSIZE 768 /* 6144 bits/channel */
 
-typedef struct faad_class_s {
+typedef struct {
   audio_decoder_class_t   decoder_class;
 
   xine_t                 *xine;
-
-  /* provide a single configuration for both "faad" and "faad-latm" */
-  struct faad_class_s    *master;
-  int                     refs;
 
   int                     gain_db;
   /* fixed point scalers (v * gain?_i) >> 32 */
@@ -67,10 +63,10 @@ typedef struct faad_class_s {
   int                     caps;
 } faad_class_t;
 
-typedef struct faad_decoder_s {
+typedef struct {
   audio_decoder_t  audio_decoder;
 
-  faad_class_t     *class, *master;
+  faad_class_t     *class;
 
   xine_stream_t    *stream;
 
@@ -685,8 +681,6 @@ static void faad_decode_audio ( faad_decoder_t *this, int end_frame ) {
         if ((this->in_channels <= 2) && (this->out_channels > this->in_channels))
           memset (audio_buffer->mem, 0, this->out_channels * done * 2);
 
-        this->master = this->class->master;
-
         if (this->class->caps & FIXED_POINT_CAP) {
           /* hint compiler to use 32 to 64 bit multiply instruction where available. */
           /* also, that shift optimizes to almost nothing at 32bit system.           */
@@ -700,18 +694,18 @@ static void faad_decode_audio ( faad_decoder_t *this, int end_frame ) {
           if (this->in_channels < 6) {
             if (this->in_channels < 2) {
               if (this->out_used <= 1) { /* M -> M */
-                int32_t g1 = this->master->gain_i;
+                int32_t g1 = this->class->gain_i;
                 do { int32_t v; GET1 (0, 0); p++; q++; } while (--n);
               } else { /* M -> M M ... */
-                int32_t g1 = this->master->gain_i;
+                int32_t g1 = this->class->gain_i;
                 do { int32_t v; GET1 (0, 0); q[1] = q[0]; p++; q += this->out_channels; } while (--n);
               }
             } else {
               if (this->out_used < 2) { /* L R -> M */
-                int32_t g1 = this->master->gain6_i;
+                int32_t g1 = this->class->gain6_i;
                 do { int32_t v; GET2 (0, 0); p += 2; q++; } while (--n);
               } else { /* L R -> L R ... */
-                int32_t g1 = this->master->gain_i;
+                int32_t g1 = this->class->gain_i;
                 do { int32_t v; GET1 (0, 0); GET1 (1, 1); p += 2; q += this->out_channels; } while (--n);
               }
             }
@@ -721,15 +715,15 @@ static void faad_decode_audio ( faad_decoder_t *this, int end_frame ) {
                 case 0: /* C L R SL SR B -> M */
                   do {
                     int32_t v;
-                    v = ((int64_t)this->master->gain9_i * (int64_t)(p[1] + p[2])
-                      +  (int64_t)this->master->gain6_i * (int64_t)(p[0] + p[5])
-                      +  (int64_t)this->master->gain12_i * (int64_t)(p[3] + p[4])) >> 32;
+                    v = ((int64_t)this->class->gain9_i * (int64_t)(p[1] + p[2])
+                      +  (int64_t)this->class->gain6_i * (int64_t)(p[0] + p[5])
+                      +  (int64_t)this->class->gain12_i * (int64_t)(p[3] + p[4])) >> 32;
                     *q++ = sat16 (v); p += this->in_channels;
                   } while (--n);
                 break;
                 case 1: { /* C L R SL SR B -> L R */
-                  int32_t g1 = this->master->gain3_i;
-                  int32_t g2 = this->master->gain6_i;
+                  int32_t g1 = this->class->gain3_i;
+                  int32_t g2 = this->class->gain6_i;
                   do {
                     int32_t m = p[0] + p[5];
                     int32_t v;
@@ -738,34 +732,34 @@ static void faad_decode_audio ( faad_decoder_t *this, int end_frame ) {
                   } while (--n);
                 } break;
                 case 2: { /* C L R SL SR B -> L R SL SR */
-                  int32_t g1 = this->master->gain3_i;
+                  int32_t g1 = this->class->gain3_i;
                   do {
-                    int64_t m = (int64_t)this->master->gain6_i * (int64_t)(p[0] + p[5]);
+                    int64_t m = (int64_t)this->class->gain6_i * (int64_t)(p[0] + p[5]);
                     int32_t v;
                     GET1M (1, 0); GET1M (2, 1); GET1 (3, 2); GET1 (4, 3);
                     p += this->in_channels; q += 4;
                   } while (--n);
                 } break;
                 case 3: { /* C L R SL SR B -> L R SL SR 0 B */
-                  int32_t g1 = this->master->gain3_i;
+                  int32_t g1 = this->class->gain3_i;
                   do {
-                    int64_t m = (int64_t)this->master->gain6_i * (int64_t)p[0];
+                    int64_t m = (int64_t)this->class->gain6_i * (int64_t)p[0];
                     int32_t v;
                     GET1M (1, 0); GET1M (2, 1); GET1 (3, 2); GET1 (4, 3); q[4] = 0; GET1 (5, 5);
                     p += this->in_channels; q += 6;
                   } while (--n);
                 } break;
                 case 4: { /* C L R SL SR B -> L R SL SR C 0 */
-                  int32_t g1 = this->master->gain3_i;
+                  int32_t g1 = this->class->gain3_i;
                   do {
-                    int64_t m = (int64_t)this->master->gain6_i * (int64_t)p[5];
+                    int64_t m = (int64_t)this->class->gain6_i * (int64_t)p[5];
                     int32_t v;
                     GET1M (1, 0); GET1M (2, 1); GET1 (3, 2); GET1 (4, 3); GET1 (0, 4); q[5] = 0;
                     p += this->in_channels; q += 6;
                   } while (--n);
                 } break;
                 case 5: { /* C L R SL SR B -> L R SL SR C B */
-                  int32_t g1 = this->master->gain_i;
+                  int32_t g1 = this->class->gain_i;
                   do {
                     int32_t v;
                     GET1 (1, 0); GET1 (2, 1); GET1 (3, 2); GET1 (4, 3); GET1 (0, 4); GET1 (5, 5);
@@ -791,18 +785,18 @@ static void faad_decode_audio ( faad_decoder_t *this, int end_frame ) {
           if (this->in_channels < 6) {
             if (this->in_channels < 2) {
               if (this->out_used <= 1) { /* M -> M */
-                float g1 = this->master->gain_f;
+                float g1 = this->class->gain_f;
                 do { int32_t v; GET1 (0, 0); p++; q++; } while (--n);
               } else { /* M -> M M ... */
-                float g1 = this->master->gain_f;
+                float g1 = this->class->gain_f;
                 do { int32_t v; GET1 (0, 0); q[1] = q[0]; p++; q += this->out_channels; } while (--n);
               }
             } else {
               if (this->out_used < 2) { /* L R -> M */
-                float g1 = this->master->gain6_f;
+                float g1 = this->class->gain6_f;
                 do { int32_t v; GET2 (0, 0); p += 2; q++; } while (--n);
               } else { /* L R -> L R ... */
-                float g1 = this->master->gain_f;
+                float g1 = this->class->gain_f;
                 do { int32_t v; GET1 (0, 0); GET1 (1, 1); p += 2; q += this->out_channels; } while (--n);
               }
             }
@@ -812,15 +806,15 @@ static void faad_decode_audio ( faad_decoder_t *this, int end_frame ) {
                 case 0: /* C L R SL SR B -> M */
                   do {
                     int32_t v;
-                    v = this->master->gain9_f * (p[1] + p[2])
-                      + this->master->gain6_f * (p[0] + p[5])
-                      + this->master->gain12_f * (p[3] + p[4]);
+                    v = this->class->gain9_f * (p[1] + p[2])
+                      + this->class->gain6_f * (p[0] + p[5])
+                      + this->class->gain12_f * (p[3] + p[4]);
                     *q++ = sat16 (v); p += this->in_channels;
                   } while (--n);
                 break;
                 case 1: { /* C L R SL SR B -> L R */
-                  float g1 = this->master->gain3_f;
-                  float g2 = this->master->gain6_f;
+                  float g1 = this->class->gain3_f;
+                  float g2 = this->class->gain6_f;
                   do {
                     float m = p[0] + p[5];
                     int32_t v;
@@ -829,34 +823,34 @@ static void faad_decode_audio ( faad_decoder_t *this, int end_frame ) {
                   } while (--n);
                 } break;
                 case 2: { /* C L R SL SR B -> L R SL SR */
-                  float g1 = this->master->gain3_f;
+                  float g1 = this->class->gain3_f;
                   do {
-                    float m = this->master->gain6_f * (p[0] + p[5]);
+                    float m = this->class->gain6_f * (p[0] + p[5]);
                     int32_t v;
                     GET1M (1, 0); GET1M (2, 1); GET1 (3, 2); GET1 (4, 3);
                     p += this->in_channels; q += 4;
                   } while (--n);
                 } break;
                 case 3: { /* C L R SL SR B -> L R SL SR 0 B */
-                  float g1 = this->master->gain3_f;
+                  float g1 = this->class->gain3_f;
                   do {
-                    float m = this->master->gain6_f * p[0];
+                    float m = this->class->gain6_f * p[0];
                     int32_t v;
                     GET1M (1, 0); GET1M (2, 1); GET1 (3, 2); GET1 (4, 3); q[4] = 0; GET1 (5, 5);
                     p += this->in_channels; q += 6;
                   } while (--n);
                 } break;
                 case 4: { /* C L R SL SR B -> L R SL SR C 0 */
-                  float g1 = this->master->gain3_f;
+                  float g1 = this->class->gain3_f;
                   do {
-                    float m = this->master->gain6_f * p[5];
+                    float m = this->class->gain6_f * p[5];
                     int32_t v;
                     GET1M (1, 0); GET1M (2, 1); GET1 (3, 2); GET1 (4, 3); GET1 (0, 4); q[5] = 0;
                     p += this->in_channels; q += 6;
                   } while (--n);
                 } break;
                 case 5: { /* C L R SL SR B -> L R SL SR C B */
-                  float g1 = this->master->gain_f;
+                  float g1 = this->class->gain_f;
                   do {
                     int32_t v;
                     GET1 (1, 0); GET1 (2, 1); GET1 (3, 2); GET1 (4, 3); GET1 (0, 4); GET1 (5, 5);
@@ -1167,63 +1161,38 @@ static void gain_cb (void *user_data, xine_cfg_entry_t *entry) {
 
 /* class management */
 
-static void faad_class_ref (faad_class_t *this) {
-  if (this)
-    (this->refs)++;
-}
+static void faad_class_dispose (audio_decoder_class_t *this_gen) {
+  faad_class_t *this = (faad_class_t *)this_gen;
 
-static void faad_class_unref (audio_decoder_class_t *this_gen) {
-  faad_class_t *this = (faad_class_t *)this_gen, *master;
-  xine_t *xine;
-  if (!this)
-    return;
-  xine = this->xine;
-  master = this->master;
-  (this->refs)--;
-  if (!this->refs && (master != this))
-    free (this);
-  if (--(master->refs))
-    return;
-  xine->config->unregister_callback (xine->config, "audio.processing.faad_gain_dB");
-  free (master);
+  this->xine->config->unregister_callbacks (this->xine->config,
+    "audio.processing.faad_gain_dB", NULL, this, sizeof (*this));
+  free (this);
 }
 
 static void *faad_init_plugin (xine_t *xine, const void *data, const char *id) {
-
-  faad_class_t *this, *master;
-  struct cfg_entry_s *entry;
+  faad_class_t *this;
 
   (void)data;
   this = calloc(1, sizeof (faad_class_t));
   if (!this)
     return NULL;
 
-  faad_class_ref (this);
   this->decoder_class.open_plugin     = open_plugin;
   this->decoder_class.identifier      = id;
   this->decoder_class.description     = N_("Freeware Advanced Audio Decoder");
-  this->decoder_class.dispose         = faad_class_unref;
+  this->decoder_class.dispose         = faad_class_dispose;
 
   this->xine = xine;
 
-  master = NULL;
-  entry = xine->config->lookup_entry (xine->config, "audio.processing.faad_gain_dB");
-  if (entry && (entry->callback == gain_cb))
-    master = (faad_class_t *)entry->callback_data;
-  if (master) {
-    faad_class_ref (master);
-    this->master = master;
-  } else {
-    faad_class_ref (this);
-    this->master = this;
-    this->gain_db = xine->config->register_num (xine->config,
-      "audio.processing.faad_gain_dB", -3,
-      _("FAAD audio gain (dB)"),
-      _("Some AAC tracks are encoded too loud and thus play distorted.\n"
+  /* we made 2 classes just to allow different xine decoder priorities.
+   * xine config now supports multiple change callbacks per key. */
+  this->gain_db = xine->config->register_num (xine->config,
+    "audio.processing.faad_gain_dB", -3,
+    _("FAAD audio gain (dB)"),
+    _("Some AAC tracks are encoded too loud and thus play distorted.\n"
       "This cannot be fixed by volume control, but by this setting."),
-      10, gain_cb, this);
-    gain_update (this);
-  }
+    10, gain_cb, this);
+  gain_update (this);
 
   return this;
 }
