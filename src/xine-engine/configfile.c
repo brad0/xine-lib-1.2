@@ -699,6 +699,10 @@ static fat_cfg_entry_t *config_insert (config_values_t *this_gen, const char *ke
   fat_cfg_entry_t *entry;
   int index, num_entries;
 
+  if (!key)
+    return NULL;
+  if (!key[0])
+    return NULL;
   _config_set_fat_entry (&dummy_entry.entry);
   dummy_entry.entry.internal_key = xine_fast_string_init (dummy_entry.buf, sizeof (dummy_entry.buf));
   internal_key_len = config_make_sort_key (dummy_entry.entry.internal_key, key, exp_level);
@@ -719,12 +723,16 @@ static fat_cfg_entry_t *config_insert (config_values_t *this_gen, const char *ke
     index = xine_sarray_add (this->key_index, &dummy_entry);
     if (index >= 0) {
       cfg_entry_t *e1, *e2;
-      char *buf;
-      /* new */
+      char *buf, *_key = strdup (key);
+      /* new. key should never be NULL or empty. */
+      if (!_key)
+        return NULL;
       entry = malloc (sizeof (*entry) + internal_key_len + 32);
       xine_sarray_move_location (this->key_index, entry, index);
-      if (!entry)
+      if (!entry) {
+        free (_key);
         return NULL;
+      }
 #ifdef HAVE_ZERO_SAFE_MEM
       memset (entry, 0, sizeof (*entry));
 #else
@@ -750,7 +758,7 @@ static fat_cfg_entry_t *config_insert (config_values_t *this_gen, const char *ke
 #endif
       entry->sb_index            = 1 << STRING_BACKLOG_LD;
       entry->entry.config        = &this->config;
-      entry->entry.key           = strdup (key);
+      entry->entry.key           = _key;
       entry->entry.type          = XINE_CONFIG_TYPE_UNKNOWN;
       entry->entry.exp_level     = exp_level;
       _config_set_fat_entry (entry);
@@ -839,10 +847,10 @@ static cfg_entry_t *config_lookup_entry_int (config_values_t *this, const char *
   return entry;
 }
 
-static char **str_array_dup (const char **from, uint32_t *n) {
+static char **str_array_dup (const char *const *from, uint32_t *n) {
 #ifdef SINGLE_CHUNK_ENUMS
   uint32_t sizes[257], *sitem, all;
-  const char **fitem;
+  const char * const *fitem;
   char **to, **titem, *q;
 
   *n = 0;
@@ -872,7 +880,7 @@ static char **str_array_dup (const char **from, uint32_t *n) {
   *titem = NULL;
   return to;
 #else
-  const char **fitem;
+  const char * const *fitem;
   char **to, **titem;
 
   *n = 0;
@@ -891,6 +899,32 @@ static char **str_array_dup (const char **from, uint32_t *n) {
     *titem++ = strdup (*fitem++);
   *titem = NULL;
   return to;
+#endif
+}
+
+static char **str_array_ldup (const char * const *from, const uint32_t *len, uint32_t n) {
+#ifdef SINGLE_CHUNK_ENUMS
+  char **ret, *m;
+  uint32_t need, u;
+  need = (n + 1) * (sizeof (char *) + 1);
+  for (u = 0; u < n; u++)
+    need += len[u];
+  m = malloc (need);
+  if (!m)
+    return NULL;
+  ret = (char **)m;
+  m += (n + 1) * sizeof (char *);
+  for (u = 0; u < n; u++) {
+    ret[u] = m;
+    memcpy (m, from[u], len[u]); m += len[u];
+    *m++ = 0;
+  }
+  ret[n] = NULL;
+  return ret;
+#else
+  uint32_t _n;
+  (void)len;
+  return str_array_dup (from, &_n);
 #endif
 }
 
@@ -1030,6 +1064,19 @@ static void config_shallow_copy (xine_cfg_entry_t *dest, const cfg_entry_t *src)
   dest->callback_data = src->callback_data;
 }
 
+static void config_new_entry (config_values_t *this, cfg_entry_t *entry) {
+  /* we created a new entry, call the callback */
+  if (this->new_entry_cb) {
+    xine_cfg_entry_t cb_entry;
+    /* thread safe extension, private to _x_scan_plugins ()
+     * (.cur is otherwise unused). */
+    this->cur = entry;
+    config_shallow_copy (&cb_entry, entry);
+    this->new_entry_cb (this->new_entry_cbdata, &cb_entry);
+    this->cur = NULL;
+  }
+}
+
 static cfg_entry_t *config_register_key (config_values_t *this,
   const char *key, int exp_level, xine_config_cb_t changed_cb, void *cb_data,
   const char *description, const char *help) {
@@ -1050,17 +1097,6 @@ static cfg_entry_t *config_register_key (config_values_t *this,
   /* add callback */
   _cfg_cb_add (&entry->entry, changed_cb, cb_data);
 
-  /* we created a new entry, call the callback */
-  if (this->new_entry_cb) {
-    xine_cfg_entry_t cb_entry;
-    /* thread safe extension, private to _x_scan_plugins ()
-     * (.cur is otherwise unused). */
-    this->cur = &entry->entry;
-    config_shallow_copy (&cb_entry, &entry->entry);
-    this->new_entry_cb(this->new_entry_cbdata, &cb_entry);
-    this->cur = NULL;
-  }
-
   if (entry->entry.type != XINE_CONFIG_TYPE_UNKNOWN) {
     lprintf ("config entry already registered: %s\n", key);
   } else {
@@ -1070,41 +1106,6 @@ static cfg_entry_t *config_register_key (config_values_t *this,
   }
 
   return &entry->entry;
-}
-
-static char *config_register_string (config_values_t *this,
-  const char *key, const char *def_value, const char *description, const char *help,
-  int exp_level, xine_config_cb_t changed_cb, void *cb_data) {
-
-  cfg_entry_t *entry;
-
-  if (!key || !def_value) {
-    if (this->xine)
-      xprintf (this->xine, XINE_VERBOSITY_DEBUG,
-               "config_register_string: error: config=%p, key=%s, def_value=%s.\n",
-               (void *)this, key ? key : "NULL", def_value ? def_value : "NULL");
-    return NULL;
-  }
-
-  entry = config_register_key (this, key, exp_level, changed_cb, cb_data, description, help);
-  if (!entry)
-    return NULL;
-
-  if (entry->type == XINE_CONFIG_TYPE_UNKNOWN) {
-    /* set string */
-    entry->type = XINE_CONFIG_TYPE_STRING;
-    entry->num_value = 0;
-    entry->str_default = strdup (def_value);
-    if (entry->unknown_value) {
-      entry->str_value = entry->unknown_value;
-      entry->unknown_value = NULL;
-    } else {
-      entry->str_value = strdup (def_value);
-    }
-  }
-
-  pthread_mutex_unlock (&this->config_lock);
-  return entry->str_value;
 }
 
 static char *config_register_filename (config_values_t *this,
@@ -1137,20 +1138,20 @@ static char *config_register_filename (config_values_t *this,
     } else {
       entry->str_value = strdup (def_value);
     }
+    config_new_entry (this, entry);
   }
 
   pthread_mutex_unlock (&this->config_lock);
   return entry->str_value;
 }
 
-static int config_register_num (config_values_t *this,
-				const char *key,
-				int def_value,
-				const char *description,
-				const char *help,
-				int exp_level,
-				xine_config_cb_t changed_cb,
-				void *cb_data) {
+static char *config_register_string (config_values_t *this, const char *key, const char *def_value,
+  const char *description, const char *help, int exp_level, xine_config_cb_t changed_cb, void *cb_data) {
+  return config_register_filename (this, key, def_value, 0, description, help, exp_level, changed_cb, cb_data);
+}
+
+static int config_register_num (config_values_t *this, const char *key, int def_value,
+  const char *description, const char *help, int exp_level, xine_config_cb_t changed_cb, void *cb_data) {
 
   cfg_entry_t *entry;
 
@@ -1167,25 +1168,26 @@ static int config_register_num (config_values_t *this,
     return 0;
 
   if (entry->type == XINE_CONFIG_TYPE_UNKNOWN) {
-    const char *val;
     entry->type = XINE_CONFIG_TYPE_NUM;
     entry->num_default = def_value;
-    val = entry->unknown_value;
-    entry->num_value = val ? xine_str2int32 (&val) : def_value;
+    entry->range_min = -2147483647 - 1;
+    entry->range_max = 2147483647;
+    if (entry->unknown_value) {
+      const char *val = entry->unknown_value;
+      entry->num_value = xine_str2int32 (&val);
+      _x_freep (&entry->unknown_value);
+    } else {
+      entry->num_value = def_value;
+    }
+    config_new_entry (this, entry);
   }
 
   pthread_mutex_unlock (&this->config_lock);
   return entry->num_value;
 }
 
-static int config_register_bool (config_values_t *this,
-				 const char *key,
-				 int def_value,
-				 const char *description,
-				 const char *help,
-				 int exp_level,
-				 xine_config_cb_t changed_cb,
-				 void *cb_data) {
+static int config_register_bool (config_values_t *this, const char *key, int def_value,
+  const char *description, const char *help, int exp_level, xine_config_cb_t changed_cb, void *cb_data) {
 
   cfg_entry_t *entry;
 
@@ -1202,26 +1204,28 @@ static int config_register_bool (config_values_t *this,
     return 0;
 
   if (entry->type == XINE_CONFIG_TYPE_UNKNOWN) {
-    const char *val;
     entry->type = XINE_CONFIG_TYPE_BOOL;
     entry->num_default = def_value;
-    val = entry->unknown_value;
-    entry->num_value = val ? xine_str2int32 (&val) : def_value;
+    entry->range_min = 0;
+    entry->range_max = 1;
+    if (entry->unknown_value) {
+      const char *val = entry->unknown_value;
+      entry->num_value = xine_str2int32 (&val);
+      _x_freep (&entry->unknown_value);
+    } else {
+      entry->num_value = def_value;
+    }
+    entry->num_value = entry->num_value ? 1 : 0;
+    config_new_entry (this, entry);
   }
 
   pthread_mutex_unlock (&this->config_lock);
   return entry->num_value;
 }
 
-static int config_register_range (config_values_t *this,
-				  const char *key,
-				  int def_value,
-				  int min, int max,
-				  const char *description,
-				  const char *help,
-				  int exp_level,
-				  xine_config_cb_t changed_cb,
-				  void *cb_data) {
+static int config_register_range (config_values_t *this, const char *key, int def_value,
+  int min, int max, const char *description, const char *help, int exp_level,
+  xine_config_cb_t changed_cb, void *cb_data) {
 
   cfg_entry_t *entry;
 
@@ -1238,29 +1242,28 @@ static int config_register_range (config_values_t *this,
     return 0;
 
   if (entry->type == XINE_CONFIG_TYPE_UNKNOWN) {
-    const char *val;
     entry->type        = XINE_CONFIG_TYPE_RANGE;
     entry->num_default = def_value;
+    if (max < min)
+      max = min;
     entry->range_min   = min;
     entry->range_max   = max;
-    val = entry->unknown_value;
-    entry->num_value = val ? xine_str2int32 (&val) : def_value;
-    /* validate value (config files can be edited ...) */
-    /* Allow default to be out of range. xine-ui uses this for brightness etc. */
-    if (entry->num_value != def_value) {
-      if (entry->num_value > max) {
-        if (this->xine)
-          xprintf (this->xine, XINE_VERBOSITY_DEBUG,
-            "configfile: WARNING: value %d for %s is larger than max (%d)\n", entry->num_value, key, max);
-        entry->num_value = max;
+    if (entry->unknown_value) {
+      const char *val = entry->unknown_value;
+      entry->num_value = xine_str2int32 (&val);
+      /* validate value (config files can be edited ...) */
+      /* Allow default to be out of range. xine-ui uses this for brightness etc. */
+      if (entry->num_value != def_value) {
+        if (entry->num_value > max)
+          entry->num_value = max;
+        else if (entry->num_value < min)
+          entry->num_value = min;
       }
-      if (entry->num_value < min) {
-        if (this->xine)
-          xprintf (this->xine, XINE_VERBOSITY_DEBUG,
-            "configfile: WARNING: value %d for %s is smaller than min (%d)\n", entry->num_value, key, min);
-        entry->num_value = min;
-      }
+      _x_freep (&entry->unknown_value);
+    } else {
+      entry->num_value = def_value;
     }
+    config_new_entry (this, entry);
   }
 
   pthread_mutex_unlock (&this->config_lock);
@@ -1292,15 +1295,9 @@ static int config_parse_enum (const char *str, const char **values) {
   return 0;
 }
 
-static int config_register_enum (config_values_t *this,
-				 const char *key,
-				 int def_value,
-				 char **values,
-				 const char *description,
-				 const char *help,
-				 int exp_level,
-				 xine_config_cb_t changed_cb,
-				 void *cb_data) {
+static int config_register_enum (config_values_t *this, const char *key,
+  int def_value, char **values, const char *description, const char *help,
+  int exp_level, xine_config_cb_t changed_cb, void *cb_data) {
 
   cfg_entry_t *entry;
 
@@ -1320,18 +1317,21 @@ static int config_register_enum (config_values_t *this,
     uint32_t value_count;
     entry->type = XINE_CONFIG_TYPE_ENUM;
     entry->num_default = def_value;
-    if (entry->unknown_value)
+    if (entry->unknown_value) {
       entry->num_value = config_parse_enum (entry->unknown_value, (const char **)values);
-    else
+      if (entry->num_value < 0)
+        entry->num_value = def_value;
+      _x_freep (&entry->unknown_value);
+    } else {
       entry->num_value = def_value;
+    }
     /* allocate and copy the enum values */
-    entry->enum_values = str_array_dup ((const char **)values, &value_count);
+    entry->enum_values = str_array_dup ((const char * const *)values, &value_count);
     entry->range_min = 0;
     entry->range_max = value_count;
-    if (entry->num_value < 0)
-      entry->num_value = 0;
     if (entry->num_value >= (int)value_count)
       entry->num_value = value_count;
+    config_new_entry (this, entry);
   } else if (entry->type == XINE_CONFIG_TYPE_ENUM) {
     /* xine-ui does this to update the list. */
     if (entry->enum_values && values) {
@@ -1342,7 +1342,7 @@ static int config_register_enum (config_values_t *this,
       }
       if (*old || *new) {
         uint32_t value_count;
-        char **nv = str_array_dup ((const char **)values, &value_count);
+        char **nv = str_array_dup ((const char * const *)values, &value_count);
         if (nv) {
           int found = -1;
           if ((entry->num_value >=0) && (entry->num_value < entry->range_max)) {
@@ -1785,7 +1785,8 @@ void xine_config_save (xine_t *xine, const char *filename) {
         if (q >= e)
           q = e - 1;
         *q++ = ':';
-        q += strlcpy (q, entry->unknown_value, e - q);
+        if (entry->unknown_value)
+          q += strlcpy (q, entry->unknown_value, e - q);
         if (q >= e)
           q = e - 1;
         memcpy (q, "\n\n", 2); q += 2;
@@ -1815,7 +1816,8 @@ void xine_config_save (xine_t *xine, const char *filename) {
 
       case XINE_CONFIG_TYPE_STRING:
         memcpy (q, "# string, default:  ", 20); q += 19;
-        q += strlcpy (q, entry->str_default, e - q);
+        if (entry->str_default)
+          q += strlcpy (q, entry->str_default, e - q);
         if (q >= e)
           q = e - 1;
         *q++ = '\n';
@@ -1825,7 +1827,8 @@ void xine_config_save (xine_t *xine, const char *filename) {
         if (q >= e)
           q = e - 1;
         *q++ = ':';
-        q += strlcpy (q, entry->str_value, e - q);
+        if (entry->str_value)
+          q += strlcpy (q, entry->str_value, e - q);
         if (q >= e)
           q = e - 1;
         memcpy (q, "\n\n", 2); q += 2;
@@ -2178,7 +2181,9 @@ static char* config_register_serialized_entry (config_values_t *this, const char
 
   if (output) do {
     char    *enum_values[257];
+    uint32_t enum_len[257];
     int      type, range_min, range_max, exp_level, num_default, num_value;
+    uint32_t klen, sdlen, dlen, hlen, ylen;
     char    *key, *str_default, *description, *help;
     uint8_t *p;
     uint32_t left, value_count, i;
@@ -2197,18 +2202,18 @@ static char* config_register_serialized_entry (config_values_t *this, const char
     num_default = (int32_t)_X_LE_32 (p); p += 4;
     num_value   = (int32_t)_X_LE_32 (p); p += 4;
 
-#define get_string(s) { \
-  uint32_t len = _X_LE_32 (p); p[0] = 0; p += 4; \
+#define get_string(s,len) { \
+  len = _X_LE_32 (p); p[0] = 0; p += 4; \
   if (len > left) \
     break; \
   left -= len; \
   s = (char *)p; p += len; \
 }
 
-    get_string (key);
-    get_string (str_default);
-    get_string (description);
-    get_string (help);
+    get_string (key, klen);
+    get_string (str_default, sdlen);
+    get_string (description, dlen);
+    get_string (help, hlen);
 
     value_count = _X_LE_32 (p); p[0] = 0; p += 4;
     if (value_count > 256)
@@ -2217,7 +2222,7 @@ static char* config_register_serialized_entry (config_values_t *this, const char
       break;
     left -= value_count * 4;
     for (i = 0; i < value_count; i++) {
-      get_string (enum_values[i]);
+      get_string (enum_values[i], enum_len[i]);
     }
     if (i < value_count)
       break;
@@ -2246,36 +2251,157 @@ static char* config_register_serialized_entry (config_values_t *this, const char
       printf ("    enum[%2d]: %s\n", i, enum_values[i]);
     printf ("\n");
 #endif
-
+    /* paranoia: user wrappers?? */
+    ylen = 0;
     switch (type) {
       case XINE_CONFIG_TYPE_STRING:
         switch (num_value) {
           case 0:
+            if (this->register_string == config_register_string)
+              break;
             this->register_string (this, key, str_default, description, help, exp_level, NULL, NULL);
+            ylen = 1;
             break;
           default:
+            if (this->register_filename == config_register_filename)
+              break;
             this->register_filename (this, key, str_default, num_value, description, help, exp_level, NULL, NULL);
+            ylen = 1;
             break;
         }
         break;
       case XINE_CONFIG_TYPE_RANGE:
+        if (this->register_range == config_register_range)
+          break;
         this->register_range (this, key, num_default, range_min, range_max, description, help, exp_level, NULL, NULL);
+        ylen = 1;
         break;
       case XINE_CONFIG_TYPE_ENUM:
+        if (this->register_enum == config_register_enum)
+          break;
         this->register_enum (this, key, num_default, enum_values, description, help, exp_level, NULL, NULL);
+        ylen = 1;
         break;
       case XINE_CONFIG_TYPE_NUM:
+        if (this->register_num == config_register_num)
+          break;
         this->register_num (this, key, num_default, description, help, exp_level, NULL, NULL);
+        ylen = 1;
         break;
       case XINE_CONFIG_TYPE_BOOL:
+        if (this->register_bool == config_register_bool)
+          break;
         this->register_bool (this, key, num_default, description, help, exp_level, NULL, NULL);
+        ylen = 1;
         break;
-      default: ;
+      default:
+        ylen = 1;
+    }
+    if (!ylen) {
+      /* no, lets shortcut all this (especially the double strlen () for those long strings). */
+      if (klen) {
+        fat_cfg_entry_t *entry;
+
+        pthread_mutex_lock (&this->config_lock);
+        entry = config_insert (this, key, exp_level);
+        if (entry && (entry->entry.type == XINE_CONFIG_TYPE_UNKNOWN)) {
+          char *s;
+          /* new entry */
+          entry->entry.type = type;
+          entry->entry.exp_level = exp_level;
+          entry->entry.range_min = range_min;
+          entry->entry.range_max = range_max;
+          entry->entry.num_default = num_default;
+          switch (type) {
+            case XINE_CONFIG_TYPE_STRING:
+              entry->entry.num_value = num_value;
+              /* NOTE: some plugins went these to never be NULL. */
+              if (entry->entry.unknown_value) {
+                entry->entry.str_value = entry->entry.unknown_value;
+                entry->entry.unknown_value = NULL;
+              } else if ((s = malloc (sdlen + 1)) != NULL) {
+                entry->entry.str_value = s;
+                memcpy (s, str_default, sdlen + 1);
+              }
+              if ((s = malloc (sdlen + 1)) != NULL) {
+                entry->entry.str_default = s;
+                memcpy (s, str_default, sdlen + 1);
+              }
+              break;
+            case XINE_CONFIG_TYPE_ENUM:
+              if (entry->entry.unknown_value) {
+                entry->entry.num_value = config_parse_enum (entry->entry.unknown_value, (const char **)enum_values);
+                if (entry->entry.num_value < 0)
+                  entry->entry.num_value = num_default;
+                _x_freep (&entry->entry.unknown_value);
+              } else {
+                entry->entry.num_value = num_default;
+              }
+              /* allocate and copy the enum values */
+              entry->entry.enum_values = str_array_ldup ((const char * const *)enum_values, enum_len, value_count);
+              entry->entry.range_min = 0;
+              entry->entry.range_max = value_count;
+              break;
+            case XINE_CONFIG_TYPE_RANGE:
+              if (entry->entry.unknown_value) {
+                const char *val = entry->entry.unknown_value;
+                entry->entry.num_value = xine_str2int32 (&val);
+                if (entry->entry.num_value != entry->entry.num_default) {
+                  if (entry->entry.num_value > entry->entry.range_max)
+                    entry->entry.num_value = entry->entry.range_max;
+                  else if (entry->entry.num_value < entry->entry.range_min)
+                    entry->entry.num_value = entry->entry.range_min;
+                }
+                _x_freep (&entry->entry.unknown_value);
+              } else {
+                entry->entry.num_value = num_default;
+              }
+              break;
+            case XINE_CONFIG_TYPE_NUM:
+              if (entry->entry.unknown_value) {
+                const char *val = entry->entry.unknown_value;
+                entry->entry.num_value = xine_str2int32 (&val);
+                _x_freep (&entry->entry.unknown_value);
+              } else {
+                entry->entry.num_value = num_default;
+              }
+              break;
+            case XINE_CONFIG_TYPE_BOOL:
+              if (entry->entry.unknown_value) {
+                const char *val = entry->entry.unknown_value;
+                entry->entry.num_value = xine_str2int32 (&val);
+                _x_freep (&entry->entry.unknown_value);
+              } else {
+                entry->entry.num_value = num_default;
+              }
+              entry->entry.num_value = entry->entry.num_value ? 1 : 0;
+              break;
+            default: ;
+          }
+          if (dlen && ((s = malloc (dlen + 1)))) {
+            entry->entry.description = s;
+            memcpy (s, description, dlen + 1);
+          }
+          if (hlen && ((s = malloc (hlen + 1)))) {
+            entry->entry.help = s;
+            memcpy (s, help, hlen + 1);
+          }
+          config_new_entry (this, &entry->entry);
+        }
+        pthread_mutex_unlock (&this->config_lock);
+      } else {
+        if (this->xine)
+          xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+          "config_register_serialized_entry: error: config=%p, key=%s.\n",
+          (void *)this, key ? key : "NULL");
+      }
     }
 
-    key = strdup (key);
+    str_default = malloc (klen + 1);
+    if (str_default)
+      memcpy (str_default, key, klen + 1);
     free (output);
-    return key;
+    return str_default;
   } while (0);
 
   /* cleanup */
@@ -2415,4 +2541,3 @@ int _x_config_change_opt(config_values_t *config, const char *opt) {
   free(key);
   return handled;
 }
-
