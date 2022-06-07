@@ -137,6 +137,8 @@ typedef struct fat_node_st {
   plugin_info_t  info[2];
   all_info_t     ainfo;
   plugin_file_t  file;
+#define FAT_NODE_FLAG_PROBE_CLASS 1
+  uint32_t       flags;
   struct fat_node_st *nextplugin, *lastplugin;
   xine_t        *xine;
   uint32_t       supported_types[1];
@@ -168,6 +170,7 @@ static void _fat_node_init (fat_node_t *node) {
   node->info[1].type         = 0;
   node->ainfo.decoder_info.supported_types = NULL;
   node->ainfo.decoder_info.priority        = 0;
+  node->flags            = 0;
   node->file.filename    = NULL;
   node->file.filesize    = 0;
   node->file.filemtime   = 0;
@@ -489,8 +492,7 @@ static plugin_file_t *_insert_file (xine_list_t *list, const char *filename,
   return entry;
 }
 
-static int _insert_node (xine_t *this, plugin_file_t *file, fat_node_t *node_cache, const plugin_info_t *info) {
-
+static int _insert_node (xine_t *this, plugin_file_t *file, fat_node_t *node_cache, const plugin_info_t *info, uint32_t flags) {
   fat_node_t       *entry;
   const all_info_t *ainfo;
   unsigned int num_supported_types = 0;
@@ -577,6 +579,7 @@ static int _insert_node (xine_t *this, plugin_file_t *file, fat_node_t *node_cac
     _fat_node_init (entry);
     entry->node.info  = &entry->info[0];
     entry->info[0]    = *info;
+    entry->flags      = flags;
     q = (char *)entry + sizeof (*entry) + num_supported_types * sizeof (uint32_t);
     entry->info[0].id = q;
     xine_small_memcpy (q, info->id, idlen);
@@ -591,10 +594,12 @@ static int _insert_node (xine_t *this, plugin_file_t *file, fat_node_t *node_cac
   case PLUGIN_VIDEO_OUT:
     entry->node.priority = entry->ainfo.vo_info.priority = ainfo->vo_info.priority;
     entry->ainfo.vo_info.visual_type = ainfo->vo_info.visual_type;
+    entry->flags &= ~FAT_NODE_FLAG_PROBE_CLASS;
     break;
 
   case PLUGIN_AUDIO_OUT:
     entry->node.priority = entry->ainfo.ao_info.priority = ainfo->ao_info.priority;
+    entry->flags &= ~FAT_NODE_FLAG_PROBE_CLASS;
     break;
 
   case PLUGIN_AUDIO_DECODER:
@@ -654,9 +659,11 @@ static int _insert_node (xine_t *this, plugin_file_t *file, fat_node_t *node_cac
       entry->node.priority = entry->ainfo.input_info.priority = 0;
     }
     break;
+
   case PLUGIN_XINE_MODULE:
     entry->node.priority = ainfo->module_info.priority;
     entry->ainfo.module_info = ainfo->module_info;
+    entry->flags &= ~FAT_NODE_FLAG_PROBE_CLASS;
     break;
   }
   entry->info[0].special_info = &entry->ainfo;
@@ -734,7 +741,7 @@ static plugin_catalog_t *_new_catalog(void){
 }
 
 static void _register_plugins_internal (xine_t *this, plugin_file_t *file,
-  fat_node_t *node_cache, const plugin_info_t *info) {
+  fat_node_t *node_cache, const plugin_info_t *info, uint32_t flags) {
   /* user supplied xine_register_plugins () */
   static const char * const st_names[10] = {
     "user/none",
@@ -781,9 +788,9 @@ static void _register_plugins_internal (xine_t *this, plugin_file_t *file,
       fn = names[n];
     }
     xine_log (this, XINE_LOG_PLUGIN, _("load_plugins: plugin %s:%s found\n"), fn, info->id);
-    status = _insert_node (this, file, node_cache, info);
+    status = _insert_node (this, file, node_cache, info, flags);
     /* get next info */
-    if( file && !file->lib_handle ) {
+    if (file && !file->lib_handle) {
       lprintf("get cached info\n");
       if (status)
         free (node_cache);
@@ -797,7 +804,7 @@ static void _register_plugins_internal (xine_t *this, plugin_file_t *file,
 
 void xine_register_plugins(xine_t *self, const plugin_info_t *info) {
   if (self)
-    _register_plugins_internal (self, NULL, NULL, info);
+    _register_plugins_internal (self, NULL, NULL, info, 0);
 }
 
 /*
@@ -927,7 +934,7 @@ static void collect_plugins (xine_t *this, char *path, char *stop, char *pend) {
 
               file = _insert_file (this->plugin_catalog->file_list, path, &statbuf, lib, q - path);
               if (file) {
-                _register_plugins_internal (this, file, fatn_found, info);
+                _register_plugins_internal (this, file, fatn_found, info, fatn_found ? 0 : FAT_NODE_FLAG_PROBE_CLASS);
               } else {
                 if (lib != NULL)
                   dlclose(lib);
@@ -1161,28 +1168,35 @@ static void _load_required_plugins(xine_t *this, xine_sarray_t *list) {
 
   list_size = xine_sarray_size(list);
   while (list_id < list_size) {
-    plugin_node_t *node = xine_sarray_get(list, list_id);
+    fat_node_t *node = xine_sarray_get (list, list_id);
+    uint32_t flags = IS_FAT_NODE (node) ? node->flags : 0;
 
     /*
      * preload plugins if not cached
      */
     do {
-      if (!(node->info->type & PLUGIN_MUST_PRELOAD)) /* no preload needed */
+      if (!((node->node.info->type & PLUGIN_MUST_PRELOAD) | (flags & FAT_NODE_FLAG_PROBE_CLASS))) /* no preload needed */
         break;
-      if (node->plugin_class) /* is already loaded */
+      if (node->node.plugin_class) /* is already loaded */
         break;
-      if (node->file && !node->file->lib_handle) /* lib unavailable */
+      if (node->node.file && !node->node.file->lib_handle) /* lib unavailable */
         break;
 
-      lprintf ("preload plugin %s from %s\n", node->info->id, node->file ? node->file->filename : "libxine/builtins");
+      lprintf ("preload plugin %s from %s\n", node->node.info->id, node->node.file ? node->node.file->filename : "libxine/builtins");
 
-      if (! _load_plugin_class (this, node, NULL)) {
+      if (!_load_plugin_class (this, &node->node, NULL)) {
 	/* in case of failure remove from list */
 
 	xine_sarray_remove(list, list_id);
 	list_size = xine_sarray_size(list);
         list_id--;
+        break;
       }
+
+      if (node->node.info->type & PLUGIN_MUST_PRELOAD)
+        break;
+
+      _dispose_plugin_class (&node->node);
     } while (0);
     list_id++;
   }
@@ -1847,7 +1861,7 @@ int _x_scan_plugins (xine_t *this_gen) {
 
 #ifdef XINE_MAKE_BUILTINS
   lprintf ("collect_plugins in libxine\n");
-  _register_plugins_internal (&this->x, NULL, NULL , xine_builtin_plugin_info);
+  _register_plugins_internal (&this->x, NULL, NULL , xine_builtin_plugin_info, FAT_NODE_FLAG_PROBE_CLASS);
 #endif
 
   if ((pluginpath = getenv("XINE_PLUGIN_PATH")) != NULL && *pluginpath) {
