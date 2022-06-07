@@ -1403,3 +1403,79 @@ void xine_fast_text_unload (xine_fast_text_t **xft) {
     *xft = NULL;
   }
 }
+
+typedef struct {
+  uint32_t refs;
+  uint32_t len;
+  uint32_t magic;
+} _xine_ref_string_head_t;
+
+static _xine_ref_string_head_t *_xine_ref_string_head (char *s) {
+  const union {
+    uint8_t b[4];
+    uint32_t v;
+  } _magic = {{'x', 'r', 's', 'h'}};
+  _xine_ref_string_head_t *h;
+
+  if (((uintptr_t)s & 7) != 4)
+    return NULL;
+  h = (_xine_ref_string_head_t *)s - 1;
+  if (h->magic != _magic.v)
+    return NULL;
+  return h;
+}
+
+char *xine_ref_string_ref (const char *s, int len) {
+  const union {
+    uint8_t b[4];
+    uint32_t v;
+  } _magic = {{'x', 'r', 's', 'h'}};
+  uint32_t _len;
+  char *_s = (char *)s;
+  _xine_ref_string_head_t *h = _xine_ref_string_head (_s);
+
+  if (h) {
+    h->refs += 1;
+    return _s;
+  }
+  if (!s)
+    return NULL;
+  _len = len < 0 ? strlen (s) : (size_t)len;
+  _s = malloc (sizeof (_xine_ref_string_head_t) + _len + 1);
+  if (!_s)
+    return NULL;
+  h = (_xine_ref_string_head_t *)_s;
+  _s += sizeof (_xine_ref_string_head_t);
+  h->refs = 1;
+  h->len = _len;
+  h->magic = _magic.v;
+  memcpy (_s, s, _len + 1);
+  return _s;
+}
+
+size_t xine_ref_string_len (const char *s) {
+  _xine_ref_string_head_t *h = _xine_ref_string_head ((char *)s);
+
+  return h ? h->len
+       : s ? strlen (s)
+       : 0;
+}
+
+int xine_ref_string_unref (char **s) {
+  _xine_ref_string_head_t *h;
+
+  if (!s)
+    return 0;
+  h = _xine_ref_string_head (*s);
+  if (!h) {
+    free (*s);
+    *s = NULL;
+    return 0;
+  }
+  if (h->refs == 1) {
+    free (h);
+    *s = NULL;
+    return 0;
+  }
+  return --h->refs;
+}

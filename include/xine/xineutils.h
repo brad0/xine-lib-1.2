@@ -767,6 +767,15 @@ int xine_fast_string_cmp (char *fast_string1, char *fast_string2);
 /** free a fast string if it is not application supplied. */
 void xine_fast_string_free (char **fast_string) XINE_PROTECTED;
 
+#define XINE_REF_STRING 1
+/** create or reuse a xine reference counted string, whose contents shall remain unchanged.
+ *  use len == -1 if not kown. */
+char *xine_ref_string_ref (const char *s, int len) XINE_PROTECTED;
+/** fast if s is a xine reference counted string. */
+size_t xine_ref_string_len (const char *s) XINE_PROTECTED;
+/** same as _x_freep if s is _not_ a xine reference counted string. */
+int xine_ref_string_unref (char **s) XINE_PROTECTED;
+
 /* don't harm following code */
 #ifdef extern
 #  undef extern
