@@ -607,15 +607,14 @@ static int _insert_node (xine_t *this, plugin_file_t *file, fat_node_t *node_cac
 
     {
       /* cnfig does dup all strings. no need to keep them here. */
+      xine_private_t *_xine = (xine_private_t *)this;
       char key[128], desc[256];
       int user_prio;
-      snprintf (key, sizeof (key) - 1, "engine.decoder_priorities.%s", info->id);
+      memcpy (key, "engine.decoder_priorities.", 26);
+      strlcpy (key + 26, info->id, sizeof (key) - 26);
       snprintf (desc, sizeof (desc) - 1, _("priority for %s decoder"), info->id);
       user_prio = this->config->register_num (this->config, key, 0, desc,
-        _("The priority provides a ranking in case some media "
-          "can be handled by more than one decoder.\n"
-          "A priority of 0 enables the decoder's default priority."), 20,
-        _decoder_priority_cb, entry);
+        _xine->strings.decoder_pri_help, 20, _decoder_priority_cb, entry);
       /* reset priority on old config files */
       if (this->config->current_version < 1) {
         this->config->update_num (this->config, key, 0);
@@ -1840,6 +1839,10 @@ int _x_scan_plugins (xine_t *this_gen) {
   this->x.plugin_catalog = _new_catalog();
   if (!this->x.plugin_catalog)
     return -1;
+
+  this->strings.decoder_pri_help = xine_ref_string_ref (
+    _("The priority provides a ranking in case some media can be handled by more than one decoder.\n"
+      "A priority of 0 enables the decoder's default priority."), -1);
 
   XINE_PROFILE (load_cached_catalog (&this->x));
 
@@ -3495,5 +3498,11 @@ void _x_dispose_plugins (xine_t *this) {
     pthread_mutex_destroy(&this->plugin_catalog->lock);
 
     _x_freep (&this->plugin_catalog);
+
+    {
+      xine_private_t *_xine = (xine_private_t *)this;
+
+      xine_ref_string_unref (&_xine->strings.decoder_pri_help);
+    }
   }
 }

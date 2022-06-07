@@ -1028,7 +1028,7 @@ static void config_reset_value (fat_cfg_entry_t *entry) {
   if (entry->entry.str_value)   {free (entry->entry.str_value);   entry->entry.str_value = NULL;}
   if (entry->entry.str_default) {free (entry->entry.str_default); entry->entry.str_default = NULL;}
   if (entry->entry.description) {free (entry->entry.description); entry->entry.description = NULL;}
-  if (entry->entry.help)        {free (entry->entry.help);        entry->entry.help = NULL;}
+  if (entry->entry.help)        xine_ref_string_unref (&entry->entry.help);
 
   str_array_free (entry->entry.enum_values);
   entry->entry.enum_values = NULL;
@@ -1102,7 +1102,7 @@ static cfg_entry_t *config_register_key (config_values_t *this,
   } else {
     config_reset_value (entry);
     entry->entry.description = description ? strdup (description) : NULL;
-    entry->entry.help        = help ? strdup (help) : NULL;
+    entry->entry.help        = help ? xine_ref_string_ref (help, -1) : NULL;
   }
 
   return &entry->entry;
@@ -2094,7 +2094,7 @@ static char* config_get_serialized_entry (config_values_t *this, const char *key
     uint32_t key_len         = entry->key         ? strlen (entry->key) : 0;
     uint32_t str_default_len = entry->str_default ? strlen (entry->str_default) : 0;
     uint32_t description_len = entry->description ? strlen (entry->description) : 0;
-    uint32_t help_len        = entry->help        ? strlen (entry->help) : 0;
+    uint32_t help_len        = entry->help        ? xine_ref_string_len (entry->help) : 0;
     uint32_t value_len[256];
     uint32_t value_count, i;
     char   **cur_value;
@@ -2382,10 +2382,8 @@ static char* config_register_serialized_entry (config_values_t *this, const char
             entry->entry.description = s;
             memcpy (s, description, dlen + 1);
           }
-          if (hlen && ((s = malloc (hlen + 1)))) {
-            entry->entry.help = s;
-            memcpy (s, help, hlen + 1);
-          }
+          if (hlen)
+            entry->entry.help = xine_ref_string_ref (help, hlen);
           config_new_entry (this, &entry->entry);
         }
         pthread_mutex_unlock (&this->config_lock);

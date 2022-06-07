@@ -515,6 +515,11 @@ typedef struct {
   /* special values for set_speed_internal (). now defined in xine/xine_internal.h. */
   /* # define XINE_LIVE_PAUSE_ON 0x7ffffffd */
   /* # define XINE_LIVE_PAUSE_OFF 0x7ffffffc */
+
+  /* share some often used (localized) text as xine_ref_string_t. */
+  struct {
+    char                    *decoder_pri_help;
+  }                          strings;
 } xine_private_t;
   
 typedef struct xine_stream_private_st {

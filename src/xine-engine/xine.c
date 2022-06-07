@@ -2746,6 +2746,7 @@ xine_t *xine_new (void) {
   this->x.clock          = NULL;
   this->port_ticket      = NULL;
   this->speed_change_flags = 0;
+  this->strings.decoder_pri_help = NULL;
 #endif
 
   pthread_mutex_init (&this->speed_change_lock, NULL);
