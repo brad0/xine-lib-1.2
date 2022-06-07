@@ -1696,28 +1696,31 @@ static void load_plugin_list (xine_t *this, const char *filename, xine_sarray_t 
 
 /**
  * @brief Returns the complete filename for the plugins' cache file
- * @param this Instance pointer, used for logging and libxdg-basedir.
+ * @param this xine instance pointer, used for logging and libxdg-basedir.
+ * @param buf write filename here.
+ * @param bsize write at most this many bytes.
  * @param createdir If not zero, create the directory structure in which
  *        the file has to reside.
- * @return If createdir was not zero, returns NULL if the directory hasn't
- *         been created; otherwise always returns a new string with the
- *         name of the cachefile.
+ * @return the strlen () of filename, or 0 (eg if a directory could not be created).
  * @internal
  *
  * @see XDG Base Directory specification:
  *      http://standards.freedesktop.org/basedir-spec/latest/index.html
  */
-static char *catalog_filename(xine_t *this, int createdir) {
+static size_t catalog_filename (xine_t *this, char *buf, size_t bsize, int createdir) {
   const char *const xdg_cache_home = xdgCacheHome(&this->basedir_handle);
-  char *cachefile;
+  size_t l1, l2;
 
   if (!xdg_cache_home)
-    return NULL;
+    return 0;
 
-  cachefile = malloc( strlen(xdg_cache_home) + sizeof("/"PACKAGE"/plugins.cache") );
-  if (!cachefile)
-    return NULL;
-  strcpy(cachefile, xdg_cache_home);
+  l1 = strlen (xdg_cache_home);
+  l2 = sizeof (PACKAGE) - 1;
+  if (bsize < l1 + 1 + l2 + 1 + 14 + 1)
+    return 0;
+
+  memcpy (buf, xdg_cache_home, l1 + 1);
+  memcpy (buf + l1, "/" PACKAGE "/plugins.cache", 1 + l2 + 14 + 1);
 
   /* If we're going to create the directory structure, we concatenate
    * piece by piece the path, so that we can try to create all the
@@ -1726,29 +1729,26 @@ static char *catalog_filename(xine_t *this, int createdir) {
    * whole path at once.
    */
   if ( createdir ) {
-    int result = 0;
+    int result = 0, e;
 
-    result = mkdir( cachefile, 0700 );
-    if ( result != 0 && errno != EEXIST ) {
-      xprintf (this, XINE_VERBOSITY_LOG, _("Unable to create %s directory: %s\n"), cachefile, strerror(errno));
-      free(cachefile);
-      return NULL;
+    buf[l1] = 0;
+    result = mkdir (buf, 0700);
+    if ((result != 0) && ((e = errno) != EEXIST)) {
+      xprintf (this, XINE_VERBOSITY_LOG, _("Unable to create %s directory: %s\n"), buf, strerror (e));
+      return 0;
     }
+    buf[l1] = '/';
 
-    strcat(cachefile, "/"PACKAGE);
-    result = mkdir( cachefile, 0700 );
-    if ( result != 0 && errno != EEXIST ) {
-      xprintf (this, XINE_VERBOSITY_LOG, _("Unable to create %s directory: %s\n"), cachefile, strerror(errno));
-      free(cachefile);
-      return NULL;
+    buf[l1 + 1 + l2] = 0;
+    result = mkdir (buf, 0700);
+    if ((result != 0) && ((e = errno) != EEXIST)) {
+      xprintf (this, XINE_VERBOSITY_LOG, _("Unable to create %s directory: %s\n"), buf, strerror (e));
+      return 0;
     }
+    buf[l1 + 1 + l2] = '/';
+  }
 
-    strcat(cachefile, "/plugins.cache");
-
-  } else
-    strcat(cachefile, "/"PACKAGE"/plugins.cache");
-
-  return cachefile;
+  return l1 + 1 + l2 + 1 + 14;
 }
 
 /*
@@ -1756,14 +1756,16 @@ static char *catalog_filename(xine_t *this, int createdir) {
  */
 static void save_catalog (xine_t *this) {
   FILE       *fp;
-  char *const cachefile = catalog_filename(this, 1);
-  char *cachefile_new;
+  char oldname[1024 - 4], newname[1024];
+  size_t nlen = catalog_filename (this, oldname, sizeof (oldname), 1);
 
-  if ( ! cachefile ) return;
+  if (!nlen)
+    return;
 
-  cachefile_new = _x_asprintf("%s.new", cachefile);
+  memcpy (newname, oldname, nlen);
+  memcpy (newname + nlen, ".new", 5);
 
-  if ((fp = fopen (cachefile_new, "wb")) != NULL) {
+  if ((fp = fopen (newname, "wb")) != NULL) {
     int i;
 
     fwrite ("# this file is automatically created by xine, do not edit.\n\n"
@@ -1780,13 +1782,13 @@ static void save_catalog (xine_t *this) {
 		_("failed to save catalogue cache: %s\n"), err);
       goto do_unlink;
     }
-    else if (rename (cachefile_new, cachefile))
+    else if (rename (newname, oldname))
     {
       const char *err = strerror (errno);
       xine_log (this, XINE_LOG_MSG,
 		_("failed to replace catalogue cache: %s\n"), err);
       do_unlink:
-      if (unlink (cachefile_new) && errno != ENOENT)
+      if (unlink (newname) && errno != ENOENT)
       {
 	err = strerror (errno);
 	xine_log (this, XINE_LOG_MSG,
@@ -1794,19 +1796,16 @@ static void save_catalog (xine_t *this) {
       }
     }
   }
-  free(cachefile);
-  free(cachefile_new);
 }
 
 /*
  * load cached catalog from file
  */
 static void load_cached_catalog (xine_t *this) {
-  char *const cachefile = catalog_filename(this, 0);
-  /* It can't return NULL without creating directories */
+  char filename[1024];
 
-  load_plugin_list (this, cachefile, this->plugin_catalog->cache_list);
-  free(cachefile);
+  if (catalog_filename (this, filename, sizeof (filename), 0) > 0)
+    load_plugin_list (this, filename, this->plugin_catalog->cache_list);
 }
 
 
