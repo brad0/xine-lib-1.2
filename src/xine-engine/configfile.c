@@ -551,7 +551,7 @@ static int config_section_enum (const uint8_t *s, uint32_t l) {
   return 0;
 }
 
-static size_t config_make_sort_key (char *dest, const char *key, int exp_level) {
+static size_t config_make_sort_key (char *dest, const char *key, int *klen, int exp_level) {
   uint8_t *q = (uint8_t *)dest, *e = q + MAX_SORT_KEY - 7;
   const uint8_t *p = (const uint8_t *)key, *b;
   int n;
@@ -573,7 +573,7 @@ static size_t config_make_sort_key (char *dest, const char *key, int exp_level) 
   } else {
     if (l > (uint32_t)(e - q))
       l = e - q;
-    memcpy (q, b, l);
+    xine_small_memcpy (q, b, l);
     q += l;
   }
   if (*p)
@@ -592,7 +592,7 @@ static size_t config_make_sort_key (char *dest, const char *key, int exp_level) 
   l = p - b;
   if (l > (uint32_t)(e - q))
     l = e - q;
-  memcpy (q, b, l);
+  xine_small_memcpy (q, b, l);
   q += l;
   if (*p)
     p++;
@@ -623,9 +623,10 @@ static size_t config_make_sort_key (char *dest, const char *key, int exp_level) 
   /* entry name */
   b = p;
   l = strlen ((const char *)b);
+  *klen = (b - (const uint8_t *)key) + l;
   if (l > (uint32_t)(e - q))
     l = e - q;
-  memcpy (q, b, l);
+  xine_small_memcpy (q, b, l);
   q += l;
   *q = 0;
   return q - (uint8_t *)dest;
@@ -697,7 +698,7 @@ static fat_cfg_entry_t *config_insert (config_values_t *this_gen, const char *ke
   very_fat_cfg_entry_t dummy_entry;
   size_t internal_key_len;
   fat_cfg_entry_t *entry;
-  int index, num_entries;
+  int index, num_entries, klen;
 
   if (!key)
     return NULL;
@@ -705,7 +706,7 @@ static fat_cfg_entry_t *config_insert (config_values_t *this_gen, const char *ke
     return NULL;
   _config_set_fat_entry (&dummy_entry.entry);
   dummy_entry.entry.internal_key = xine_fast_string_init (dummy_entry.buf, sizeof (dummy_entry.buf));
-  internal_key_len = config_make_sort_key (dummy_entry.entry.internal_key, key, exp_level);
+  internal_key_len = config_make_sort_key (dummy_entry.entry.internal_key, key, &klen, exp_level);
   xine_fast_string_set (dummy_entry.entry.internal_key, NULL, internal_key_len);
   num_entries = xine_sarray_size (this->key_index);
 
@@ -723,7 +724,7 @@ static fat_cfg_entry_t *config_insert (config_values_t *this_gen, const char *ke
     index = xine_sarray_add (this->key_index, &dummy_entry);
     if (index >= 0) {
       cfg_entry_t *e1, *e2;
-      char *buf, *_key = strdup (key);
+      char *buf, *_key = malloc (klen + 1);
       /* new. key should never be NULL or empty. */
       if (!_key)
         return NULL;
@@ -733,6 +734,7 @@ static fat_cfg_entry_t *config_insert (config_values_t *this_gen, const char *ke
         free (_key);
         return NULL;
       }
+      xine_small_memcpy (_key, key, klen + 1);
 #ifdef HAVE_ZERO_SAFE_MEM
       memset (entry, 0, sizeof (*entry));
 #else
@@ -816,7 +818,7 @@ static const char *config_translate_key (const char *key, char *tmp, size_t klen
   if (!strncmp (key, "decoder.", 8)) {
     if ((klen > 8 + 9) && !memcmp (key + klen - 9, "_priority", 9) && (klen < _MAX_CFG_KEY + 8 + 9 - 26 - 1)) {
       memcpy (tmp, "engine.decoder_priorities.", 26);
-      memcpy (tmp + 26, key + 8, klen - 8 - 9);
+      xine_small_memcpy (tmp + 26, key + 8, klen - 8 - 9);
       tmp[26 + klen - 8 - 9] = 0;
       return tmp;
     }
@@ -916,7 +918,7 @@ static char **str_array_ldup (const char * const *from, const uint32_t *len, uin
   m += (n + 1) * sizeof (char *);
   for (u = 0; u < n; u++) {
     ret[u] = m;
-    memcpy (m, from[u], len[u]); m += len[u];
+    xine_small_memcpy (m, from[u], len[u]); m += len[u];
     *m++ = 0;
   }
   ret[n] = NULL;
@@ -1659,7 +1661,7 @@ static size_t xine_realpath (char *buf, const char *filename, size_t bsize, int 
     if (tbuf[0] == PSEP) {
       /* absolute link */
       used = (size_t)r < bsize ? (size_t)r : bsize - 1;
-      memcpy (buf, tbuf, used);
+      xine_small_memcpy (buf, tbuf, used);
       buf[used] = 0;
     } else {
       size_t left;
@@ -1668,7 +1670,7 @@ static size_t xine_realpath (char *buf, const char *filename, size_t bsize, int 
       for (p = buf + used; (p > buf) && (p[-1] != PSEP); p--) ;
       left = bsize - (p - buf);
       used = (size_t)r < left ? (size_t)r : left - 1;
-      memcpy (p, tbuf, used);
+      xine_small_memcpy (p, tbuf, used);
       p[used] = 0;
       used += p - buf;
     }
@@ -2173,11 +2175,14 @@ static char* config_register_serialized_entry (config_values_t *this, const char
           char           **enum_values;
   */
 
-  uint8_t *output;
+  uint8_t buf[2048], *output;
 
   if (!value)
     return NULL;
-  output = malloc ((strlen (value) * 3 + 3) / 4 + 1);
+  {
+    size_t need = (strlen (value) * 3 + 3) / 4 + 1;
+    output = (need <= sizeof (buf)) ? buf : malloc (need);
+  }
 
   if (output) do {
     char    *enum_values[257];
@@ -2380,7 +2385,7 @@ static char* config_register_serialized_entry (config_values_t *this, const char
           }
           if (dlen && ((s = malloc (dlen + 1)))) {
             entry->entry.description = s;
-            memcpy (s, description, dlen + 1);
+            xine_small_memcpy (s, description, dlen + 1);
           }
           if (hlen)
             entry->entry.help = xine_ref_string_ref (help, hlen);
@@ -2397,13 +2402,15 @@ static char* config_register_serialized_entry (config_values_t *this, const char
 
     str_default = malloc (klen + 1);
     if (str_default)
-      memcpy (str_default, key, klen + 1);
-    free (output);
+      xine_small_memcpy (str_default, key, klen + 1);
+    if (output != buf)
+      free (output);
     return str_default;
   } while (0);
 
   /* cleanup */
-  free (output);
+  if (output != buf)
+    free (output);
   return NULL;
 }
 
@@ -2411,19 +2418,21 @@ static int _config_fat_entry_cmp (void *a, void *b) {
   char buf1[MAX_SORT_KEY + 32], buf2[MAX_SORT_KEY + 32], *fs1, *fs2;
   fat_cfg_entry_t *d = (fat_cfg_entry_t *)a;
   fat_cfg_entry_t *e = (fat_cfg_entry_t *)b;
+  int klen;
 
   if (_config_is_fat_entry (d)) {
     fs1 = d->internal_key;
   } else {
     fs1 = xine_fast_string_init (buf1, sizeof (buf1));
-    xine_fast_string_set (fs1, NULL, config_make_sort_key (fs1, d->entry.key, d->entry.exp_level));
+    xine_fast_string_set (fs1, NULL, config_make_sort_key (fs1, d->entry.key, &klen, d->entry.exp_level));
   }
   if (_config_is_fat_entry (e)) {
     fs2 = e->internal_key;
   } else {
     fs2 = xine_fast_string_init (buf2, sizeof (buf2));
-    xine_fast_string_set (fs2, NULL, config_make_sort_key (fs2, e->entry.key, e->entry.exp_level));
+    xine_fast_string_set (fs2, NULL, config_make_sort_key (fs2, e->entry.key, &klen, e->entry.exp_level));
   }
+  (void)klen;
   return xine_fast_string_cmp (fs1, fs2);
 }
 
@@ -2539,3 +2548,4 @@ int _x_config_change_opt(config_values_t *config, const char *opt) {
   free(key);
   return handled;
 }
+
