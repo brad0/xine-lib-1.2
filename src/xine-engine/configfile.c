@@ -1140,8 +1140,8 @@ static char *config_register_filename (config_values_t *this,
     } else {
       entry->str_value = strdup (def_value);
     }
-    config_new_entry (this, entry);
   }
+  config_new_entry (this, entry);
 
   pthread_mutex_unlock (&this->config_lock);
   return entry->str_value;
@@ -1181,8 +1181,8 @@ static int config_register_num (config_values_t *this, const char *key, int def_
     } else {
       entry->num_value = def_value;
     }
-    config_new_entry (this, entry);
   }
+  config_new_entry (this, entry);
 
   pthread_mutex_unlock (&this->config_lock);
   return entry->num_value;
@@ -1218,8 +1218,8 @@ static int config_register_bool (config_values_t *this, const char *key, int def
       entry->num_value = def_value;
     }
     entry->num_value = entry->num_value ? 1 : 0;
-    config_new_entry (this, entry);
   }
+  config_new_entry (this, entry);
 
   pthread_mutex_unlock (&this->config_lock);
   return entry->num_value;
@@ -1265,8 +1265,8 @@ static int config_register_range (config_values_t *this, const char *key, int de
     } else {
       entry->num_value = def_value;
     }
-    config_new_entry (this, entry);
   }
+  config_new_entry (this, entry);
 
   pthread_mutex_unlock (&this->config_lock);
   return entry->num_value;
@@ -1333,7 +1333,6 @@ static int config_register_enum (config_values_t *this, const char *key,
     entry->range_max = value_count;
     if (entry->num_value >= (int)value_count)
       entry->num_value = value_count;
-    config_new_entry (this, entry);
   } else if (entry->type == XINE_CONFIG_TYPE_ENUM) {
     /* xine-ui does this to update the list. */
     if (entry->enum_values && values) {
@@ -1365,6 +1364,7 @@ static int config_register_enum (config_values_t *this, const char *key,
       }
     }
   }
+  config_new_entry (this, entry);
 
   pthread_mutex_unlock (&this->config_lock);
   return entry->num_value;
@@ -2389,8 +2389,11 @@ static char* config_register_serialized_entry (config_values_t *this, const char
           }
           if (hlen)
             entry->entry.help = xine_ref_string_ref (help, hlen);
-          config_new_entry (this, &entry->entry);
         }
+        /* To make xine plugin cache updates work correctly,
+         * notify even if this entry is not entirely new. */
+        if (entry)
+          config_new_entry (this, &entry->entry);
         pthread_mutex_unlock (&this->config_lock);
       } else {
         if (this->xine)
