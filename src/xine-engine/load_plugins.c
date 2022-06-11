@@ -106,8 +106,8 @@ static void remove_segv_handler(void){
 #endif
 #endif /* 0 */
 
-#define CACHE_CATALOG_VERSION 4
-#define CACHE_CATALOG_VERSION_STR "4"
+#define CACHE_CATALOG_VERSION 5
+#define CACHE_CATALOG_VERSION_STR "5"
 
 #define __Max(a,b) ((a) > (b) ? (a) : (b))
 static const uint8_t plugin_iface_versions[__Max(PLUGIN_TYPE_MAX, PLUGIN_XINE_MODULE) + 1] = {
@@ -1220,6 +1220,8 @@ static void save_plugin_list(xine_t *this, FILE *fp, xine_sarray_t *list) {
 #define SAVE_PLUGIN_BUF_SIZE 4096
   char b[SAVE_PLUGIN_BUF_SIZE];
   char *e = b + SAVE_PLUGIN_BUF_SIZE - 78 - 2 * XINE_MAX_INT64_STR - 5 * XINE_MAX_INT32_STR;
+  const plugin_file_t *last_file = (const plugin_file_t *)1;
+  uint32_t last_type = ~0u, last_api = ~0u, last_vers = ~0u;
 
   list_size = xine_sarray_size (list);
   while (list_id < list_size) {
@@ -1227,30 +1229,47 @@ static void save_plugin_list(xine_t *this, FILE *fp, xine_sarray_t *list) {
     char *q = b;
     const plugin_node_t *node = xine_sarray_get (list, list_id);
     const plugin_file_t *file = node->file;
-    if (file) {
-      *q++ = '[';
-      q += strlcpy (q, file->filename, e - q);
-      if (q >= e)
-        q = e - 1;
-      memcpy (q, "]\nsize=", 7); q += 7;
-      xine_uint2str (&q, file->filesize);
-      memcpy (q, "\nmtime=", 7); q += 7;
-      xine_uint2str (&q, file->filemtime);
-      *q++ = '\n';
-    } else {
-      /* dump builtins for debugging */
-      memcpy (q, "[libxine/builtins]\n", 20); q += 19;
+    if (file != last_file) {
+      last_file = file;
+      last_type = last_api = last_vers = ~0u;
+      if (file) {
+        *q++ = '[';
+        q += strlcpy (q, file->filename, e - q);
+        if (q >= e)
+          q = e - 1;
+        memcpy (q, "]\nsize=", 7); q += 7;
+        xine_uint2str (&q, file->filesize);
+        memcpy (q, "\nmtime=", 7); q += 7;
+        xine_uint2str (&q, file->filemtime);
+        *q++ = '\n';
+      } else {
+        /* dump builtins for debugging */
+        memcpy (q, "[libxine/builtins]\n", 20); q += 19;
+      }
     }
-    memcpy (q, "type=", 5); q += 5;
-    xine_uint32_2str (&q, node->info->type);
-    memcpy (q, "\napi=", 5); q += 5;
-    xine_uint32_2str (&q, node->info->API);
-    memcpy (q, "\nid=", 4); q += 4;
+    if (node->info->type != last_type) {
+      last_type = node->info->type;
+      last_api = last_vers = ~0u;
+      memcpy (q, "type=", 5); q += 5;
+      xine_uint32_2str (&q, node->info->type);
+      *q++ = '\n';
+    }
+    if (node->info->API != last_api) {
+      last_api = node->info->API;
+      memcpy (q, "api=", 4); q += 4;
+      xine_uint32_2str (&q, node->info->API);
+      *q++ = '\n';
+    }
+    if (node->info->version != last_vers) {
+      last_vers = node->info->version;
+      memcpy (q, "version=", 8); q += 8;
+      xine_uint32_2str (&q, node->info->version);
+      *q++ = '\n';
+    }
+    memcpy (q, "id=", 3); q += 3;
     q += strlcpy (q, node->info->id, e - q);
     if (q >= e)
       q = e - 1;
-    memcpy (q, "\nversion=", 9); q += 9;
-    xine_uint32_2str (&q, node->info->version);
     *q++ = '\n';
 
     switch (node->info->type & PLUGIN_TYPE_MASK){
@@ -1367,13 +1386,119 @@ static void save_plugin_list(xine_t *this, FILE *fp, xine_sarray_t *list) {
 /*
  *  load plugin list information from file (cached catalog)
  */
+typedef enum {
+  _K_NONE = 0,
+  _K_cache_catalog_version,
+  _K_flush,
+  _K_filename,
+  _K_size,
+  _K_mtime,
+  _K_type,
+  _K_api,
+  _K_id,
+  _K_version,
+  _K_visual_type,
+  _K_supported_types,
+  _K_vo_priority,
+  _K_ao_priority,
+  _K_decoder_priority,
+  _K_demuxer_priority,
+  _K_input_priority,
+  _K_post_type,
+  _K_config_key,
+  _K_module_priority,
+  _K_module_sub_type,
+  _K_module_type,
+  _K_LAST
+} _k_t;
+
+static _k_t _key_2_index (const char *key, size_t klen) {
+  switch (klen) {
+    int d;
+    case 0:
+      return _K_flush;
+    case 2:
+      if (!memcmp (key, "id", 2))
+        return _K_id;
+      break;
+    case 3:
+      if (!memcmp (key, "api", 3))
+        return _K_api;
+      break;
+    case 4:
+      if (!memcmp (key, "size", 4))
+        return _K_size;
+      if (!memcmp (key, "type", 4))
+        return _K_type;
+      break;
+    case 5:
+      if (!memcmp (key, "mtime", 5))
+        return _K_mtime;
+      break;
+    case 7:
+      if (!memcmp (key, "version", 7))
+        return _K_version;
+      break;
+    case 9:
+      if (!memcmp (key, "post_type", 9))
+        return _K_post_type;
+      break;
+    case 10:
+      if (!memcmp (key, "config_key", 10))
+        return _K_config_key;
+      break;
+    case 11:
+      d = memcmp (key, "module_type", 11);
+      if (d == 0) {
+        return _K_module_type;
+      } else if (d < 0) {
+        if (!memcmp (key, "ao_priority", 11))
+          return _K_ao_priority;
+      } else {
+        if (!memcmp (key, "visual_type", 11))
+          return _K_visual_type;
+        if (!memcmp (key, "vo_priority", 11))
+          return _K_vo_priority;
+      }
+      break;
+    case 14:
+      if (!memcmp (key, "input_priority", 14))
+        return _K_input_priority;
+      break;
+    case 15:
+      d = memcmp (key, "module_sub_type", 15);
+      if (d == 0) {
+        return _K_module_sub_type;
+      } else if (d < 0) {
+        if (!memcmp (key, "module_priority", 15))
+          return _K_module_priority;
+      } else {
+        if (!memcmp (key, "supported_types", 15))
+          return _K_supported_types;
+      }
+      break;
+    case 16:
+      if (!memcmp (key, "decoder_priority", 16))
+        return _K_decoder_priority;
+      if (!memcmp (key, "demuxer_priority", 16))
+        return _K_demuxer_priority;
+      break;
+    case 21:
+      if (!memcmp (key, "cache_catalog_version", 21))
+        return _K_cache_catalog_version;
+      break;
+    default: ;
+  }
+  return _K_NONE;
+}
+
 static void load_plugin_list (xine_t *this, const char *filename, xine_sarray_t *plugins) {
 
-  fat_node_t node; /** << node.file.filename is not a xine_fast_string_t, never passed there. */
+  fat_node_t *first_in_file, node; /** << node.file.filename is not a xine_fast_string_t, never passed there. */
   size_t stlen, fnlen, idlen;
   /* We dont have that many types yet ;-) */
   uint32_t supported_types[256];
-  char *cfgentries[256], dummy_file[3] = "[]";
+  char *cfgentries[256], dummy_line[1] = "";
   int numcfgs;
 
   xine_fast_text_t *xft;
@@ -1386,321 +1511,236 @@ static void load_plugin_list (xine_t *this, const char *filename, xine_sarray_t 
     return;
 
   _fat_node_init (&node);
+  fnlen = 0;
   stlen = 0;
   idlen = 0;
   fnlen = 0;
   numcfgs = 0;
+  first_in_file = NULL;
 
   while (again) {
+    _k_t index;
     size_t lsize;
-    char *value, *line = xine_fast_text_line (xft, &lsize);
+    char *line = xine_fast_text_line (xft, &lsize);
 
     if (line) {
       /* skip comments */
       if (line[0] == '#')
         continue;
-      /* skip (almost) empty lines */
-      if (lsize < 3)
-        continue;
     } else {
       /* make sure to flush the last one */
       again = 0;
-      line = dummy_file;
-      lsize = 2;
+      line = dummy_line;
+      lsize = 0;
     }
 
-    /* file name */
-    if (line[0] == '[' && version_ok) {
-
-      if (node.file.filename) {
-        fat_node_t *n;
-        char *q;
-        /* get mem for new node */
-        n = malloc (sizeof (node) + stlen + idlen + fnlen + 32);
-        if (!n)
-          break;
-        /* fill in */
-        *n = node;
-        n->node.info = &n->info[0];
-        q = (char *)n + sizeof (*n);
-        if (stlen) {
-          memcpy (&n->supported_types[0], &supported_types[0], stlen);
-          q += stlen;
-          n->ainfo.decoder_info.supported_types = &n->supported_types[0];
-        }
-        if (node.info[0].id) {
-          xine_small_memcpy (q, node.info[0].id, idlen);
-          n->info[0].id = q;
-          q += idlen;
-        }
-        n->file.filename = xine_fast_string_init (q, fnlen + 32);
-        xine_fast_string_set (n->file.filename, node.file.filename, fnlen);
-        /* q += fn_need; */
-        n->node.file = &n->file;
-        n->info[0].special_info = &n->ainfo;
-        /* register */
-        {
-          int index = xine_sarray_add (plugins, n);
-          if (index >= 0) { /* new file */
-            n->lastplugin = n;
-          } else {
-            fat_node_t *first_in_file = xine_sarray_get (plugins, ~index);
-            first_in_file->lastplugin->nextplugin = n;
-            first_in_file->lastplugin = n;
-          }
-        }
-        if (numcfgs) {
-          char **cfgentry;
-#ifdef FAST_SCAN_PLUGINS
-          new_entry_data_t ned;
-          ned.v = this->config;
-          ned.node = &n->node;
-          this->config->set_new_entry_callback (this->config, _new_entry_cb, &ned);
-#endif
-          cfgentries[numcfgs] = NULL;
-          for (cfgentry = cfgentries; *cfgentry; cfgentry++) {
-            char *cfg_key = this->config->register_serialized_entry (this->config, *cfgentry);
-            if (cfg_key) {
-              /* this node is a cached node */
-#ifdef FAST_SCAN_PLUGINS
-              free (cfg_key);
-#else
-              _attach_entry_to_node (&n->node, cfg_key);
-#endif
-            } else {
-              lprintf("failed to deserialize config entry key\n");
-            }
-          }
-#ifdef FAST_SCAN_PLUGINS
-          this->config->unset_new_entry_callback (this->config);
-#endif
-        }
-        /* reset */
-        _fat_node_init (&node);
-        stlen = 0;
-        numcfgs = 0;
-      }
-
-      *line++ = ']'; /* skip '[' */
-      for (value = line + lsize - 2; *value != ']'; value--) ;
-      if (value < line)
-        value = line + lsize - 1;
-      *value = 0;
-      fnlen = value - line;
-
-      if ((fnlen == 16) && !memcmp (line, "libxine/builtins", 16)) {
-        skip = 1;
+    if ((line[0] == '[') && version_ok) {
+      /* file name */
+      if (line[--lsize] != ']')
         continue;
-      }
-      skip = 0;
+      line[lsize] = 0;
+      line++;
+      lsize--;
+      index = _K_filename;
+    } else {
+      /* key=value */
+      size_t l;
+      line[lsize] = '=';
+      l = xine_find_byte (line, '=');
+      line[lsize] = 0;
+      index = _key_2_index (line, l);
+      line += l;
+      lsize -= l;
+      if (*line)
+        *line++ = 0, lsize--;
+    }
 
-      node.file.filename = line;
+    if (skip && (index != _K_filename))
+      continue;
+
+    if (!version_ok) {
+      if (index == _K_cache_catalog_version) {
+        const char *val = line;
+        uint32_t vers = xine_str2uint32 (&val);
+        /* we are slightly backward compatible */
+        if ((vers == CACHE_CATALOG_VERSION) || (vers == CACHE_CATALOG_VERSION - 1)) {
+          version_ok = 1;
+        } else {
+          xine_fast_text_unload (&xft);
+          return;
+        }
+      }
       continue;
     }
 
-    if (skip)
-      continue;
-
-    line[lsize] = '=';
-    value = line + xine_find_byte (line, '=');
-    line[lsize] = 0;
-    if (*value == '=') {
-      typedef enum {
-        _K_NONE = 0,
-        _K_cache_catalog_version,
-        _K_size,
-        _K_mtime,
-        _K_type,
-        _K_api,
-        _K_id,
-        _K_version,
-        _K_visual_type,
-        _K_supported_types,
-        _K_vo_priority,
-        _K_ao_priority,
-        _K_decoder_priority,
-        _K_demuxer_priority,
-        _K_input_priority,
-        _K_post_type,
-        _K_config_key,
-        _K_module_priority,
-        _K_module_sub_type,
-        _K_module_type,
-        _K_LAST
-      } _k_t;
-      _k_t index = _K_NONE;
-      unsigned int klen = value - line;
-      const char *val;
-      *value++ = 0;
-      val = value;
-      /* get known key */
-      switch (klen) {
-        int d;
-        case 2:
-          if (!memcmp (line, "id", 2))
-            index = _K_id;
-          break;
-        case 3:
-          if (!memcmp (line, "api", 3))
-            index = _K_api;
-          break;
-        case 4:
-          if (!memcmp (line, "size", 4))
-            index = _K_size;
-          else if (!memcmp (line, "type", 4))
-            index = _K_type;
-          break;
-        case 5:
-          if (!memcmp (line, "mtime", 5))
-            index = _K_mtime;
-          break;
-        case 7:
-          if (!memcmp (line, "version", 7))
-            index = _K_version;
-          break;
-        case 9:
-          if (!memcmp (line, "post_type", 9))
-            index = _K_post_type;
-          break;
-        case 10:
-          if (!memcmp (line, "config_key", 10))
-            index = _K_config_key;
-          break;
-        case 11:
-          d = memcmp (line, "module_type", 11);
-          if (d == 0) {
-            index = _K_module_type;
-          } else if (d < 0) {
-            if (!memcmp (line, "ao_priority", 11))
-              index = _K_ao_priority;
-          } else {
-            if (!memcmp (line, "visual_type", 11))
-              index = _K_visual_type;
-            else if (!memcmp (line, "vo_priority", 11))
-              index = _K_vo_priority;
-          }
-          break;
-        case 14:
-          if (!memcmp (line, "input_priority", 14))
-            index = _K_input_priority;
-          break;
-        case 15:
-          d = memcmp (line, "module_sub_type", 15);
-          if (d == 0) {
-            index = _K_module_sub_type;
-          } else if (d < 0) {
-            if (!memcmp (line, "module_priority", 15))
-              index = _K_module_priority;
-          } else {
-            if (!memcmp (line, "supported_types", 15))
-              index = _K_supported_types;
-          }
-          break;
-        case 16:
-          if (!memcmp (line, "decoder_priority", 16))
-            index = _K_decoder_priority;
-          else if (!memcmp (line, "demuxer_priority", 16))
-            index = _K_demuxer_priority;
-          break;
-        case 21:
-          if (!memcmp (line, "cache_catalog_version", 21))
-            index = _K_cache_catalog_version;
-          break;
-        default: ;
-      }
-      if( !version_ok ) {
-        if (index == _K_cache_catalog_version) {
-          if (xine_str2uint32 (&val) == CACHE_CATALOG_VERSION)
-            version_ok = 1;
-          else {
-            xine_fast_text_unload (&xft);
-            return;
-          }
-        }
-      } else if (node.file.filename) {
-        union {
-          uint64_t llu;
-          unsigned int u;
-          int i;
-        } v = {0};
-        unsigned int mask = 1u << index;
-        const uint32_t
-          set_int32 = (1 << _K_type) | (1 << _K_api) | (1 << _K_visual_type) | (1 << _K_vo_priority)
-                    | (1 << _K_ao_priority) | (1 << _K_decoder_priority) | (1 << _K_demuxer_priority)
-                    | (1 << _K_input_priority) | (1 << _K_module_priority),
-          set_uint32 = (1 << _K_version) | (1 << _K_post_type) | (1 << _K_module_sub_type),
-          set_uint64 = (1 << _K_size) | (1 << _K_mtime);
-        if (set_int32 & mask)
-          v.i = xine_str2int32 (&val);
-        else if (set_uint32 & mask)
-          v.u = xine_str2uint32 (&val);
-        else if (set_uint64 & mask)
-          v.llu = xine_str2uint64 (&val);
-        switch (index) {
-          case _K_size:
-            node.file.filesize = v.llu;
-            break;
-          case _K_mtime:
-            node.file.filemtime = v.llu;
-            break;
-          case _K_type:
-            node.info[0].type = v.i;
-            break;
-          case _K_api:
-            node.info[0].API = v.i;
-            break;
-          case _K_id:
-            node.info[0].id = value;
-            idlen = (line + lsize) - value + 1;
-            break;
-          case _K_version:
-            node.info[0].version = v.u;
-            break;
-          case _K_visual_type:
-            node.ainfo.vo_info.visual_type = v.i;
-            break;
-          case _K_supported_types: {
-            int i;
-            for (i = 0; i < 255; i++) {
-              if ((supported_types[i] = xine_str2uint32 (&val)) == 0)
-                break;
+    {
+      const char *val = line;
+      union {
+        uint64_t llu;
+        unsigned int u;
+        int i;
+      } v = {0};
+      unsigned int mask = 1u << index;
+      const uint32_t
+        set_int32 = (1 << _K_type) | (1 << _K_api) | (1 << _K_visual_type) | (1 << _K_vo_priority)
+                  | (1 << _K_ao_priority) | (1 << _K_decoder_priority) | (1 << _K_demuxer_priority)
+                  | (1 << _K_input_priority) | (1 << _K_module_priority),
+        set_uint32 = (1 << _K_version) | (1 << _K_post_type) | (1 << _K_module_sub_type),
+        set_uint64 = (1 << _K_size) | (1 << _K_mtime);
+      if (set_int32 & mask)
+        v.i = xine_str2int32 (&val);
+      else if (set_uint32 & mask)
+        v.u = xine_str2uint32 (&val);
+      else if (set_uint64 & mask)
+        v.llu = xine_str2uint64 (&val);
+      switch (index) {
+        case _K_flush:
+          if (idlen) {
+            /* flush this entry */
+            fat_node_t *n;
+            char *q;
+            /* get mem for new node */
+            n = malloc (sizeof (node) + stlen + idlen + 1 + fnlen + 1 + 32);
+            if (!n)
+              break;
+            /* fill in */
+            *n = node;
+            n->node.info = &n->info[0];
+            q = (char *)n + sizeof (*n);
+            if (stlen) {
+              memcpy (&n->supported_types[0], &supported_types[0], stlen);
+              q += stlen;
+              n->ainfo.decoder_info.supported_types = &n->supported_types[0];
             }
-            supported_types[i++] = 0;
-            stlen = i * sizeof (*supported_types);
-            break;
+            if (node.info[0].id) {
+              xine_small_memcpy (q, node.info[0].id, idlen + 1);
+              n->info[0].id = q;
+              q += idlen + 1;
+            }
+            n->file.filename = xine_fast_string_init (q, fnlen + 32);
+            xine_fast_string_set (n->file.filename, node.file.filename, fnlen);
+            /* q += fn_need; */
+            n->node.file = &n->file;
+            n->info[0].special_info = &n->ainfo;
+            /* register */
+            if (first_in_file) {
+              first_in_file->lastplugin->nextplugin = n;
+              first_in_file->lastplugin = n;
+            } else {
+              int i = xine_sarray_add (plugins, n);
+              if (i >= 0) { /* new file */
+                n->lastplugin = n;
+                first_in_file = n;
+              } else {
+                first_in_file = xine_sarray_get (plugins, ~i);
+                first_in_file->lastplugin->nextplugin = n;
+                first_in_file->lastplugin = n;
+              }
+            }
+            if (numcfgs) {
+              char **cfgentry;
+#ifdef FAST_SCAN_PLUGINS
+              new_entry_data_t ned;
+              ned.v = this->config;
+              ned.node = &n->node;
+              this->config->set_new_entry_callback (this->config, _new_entry_cb, &ned);
+#endif
+              cfgentries[numcfgs] = NULL;
+              for (cfgentry = cfgentries; *cfgentry; cfgentry++) {
+                char *cfg_key = this->config->register_serialized_entry (this->config, *cfgentry);
+                if (cfg_key) {
+                  /* this node is a cached node */
+#ifdef FAST_SCAN_PLUGINS
+                  free (cfg_key);
+#else
+                  _attach_entry_to_node (&n->node, cfg_key);
+#endif
+                } else {
+                  lprintf ("failed to deserialize config entry key\n");
+                }
+              }
+#ifdef FAST_SCAN_PLUGINS
+              this->config->unset_new_entry_callback (this->config);
+#endif
+            }
+            /* reset */
+            node.info[0].id = NULL;
+            idlen = 0;
+            supported_types[0] = 0;
+            stlen = 0;
+            memset (&node.ainfo, 0, sizeof (node.ainfo));
+            numcfgs = 0;
           }
-          case _K_vo_priority:
-            node.ainfo.vo_info.priority = v.i;
-            break;
-          case _K_ao_priority:
-            node.ainfo.ao_info.priority = v.i;
-            break;
-          case _K_decoder_priority:
-            node.ainfo.decoder_info.priority = v.i;
-            break;
-          case _K_demuxer_priority:
-            node.ainfo.demuxer_info.priority = v.i;
-            break;
-          case _K_input_priority:
-            node.ainfo.input_info.priority = v.i;
-            break;
-          case _K_post_type:
-            node.ainfo.post_info.type = v.u;
-            break;
-          case _K_config_key:
-            if (numcfgs < 255)
-              cfgentries[numcfgs++] = value;
-            break;
-          case _K_module_priority:
-            node.ainfo.module_info.priority = v.i;
-            break;
-          case _K_module_sub_type:
-            node.ainfo.module_info.sub_type = v.u;
-            break;
-          case _K_module_type:
-            strlcpy(node.ainfo.module_info.type, value, sizeof(node.ainfo.module_info.type));
-          default: ;
+          break;
+        case _K_filename:
+          node.file.filename = line;
+          fnlen = lsize;
+          skip = ((lsize == 16) && !memcmp (line, "libxine/builtins", 16)) ? 1 : 0;
+          first_in_file = NULL;
+          break;
+        case _K_size:
+          node.file.filesize = v.llu;
+          break;
+        case _K_mtime:
+          node.file.filemtime = v.llu;
+          break;
+        case _K_type:
+          node.info[0].type = v.i;
+          break;
+        case _K_api:
+          node.info[0].API = v.i;
+          break;
+        case _K_id:
+          node.info[0].id = line;
+          idlen = lsize;
+          break;
+        case _K_version:
+          node.info[0].version = v.u;
+          break;
+        case _K_visual_type:
+          node.ainfo.vo_info.visual_type = v.i;
+          break;
+        case _K_supported_types: {
+          int i;
+          for (i = 0; i < 255; i++) {
+            if ((supported_types[i] = xine_str2uint32 (&val)) == 0)
+              break;
+          }
+          supported_types[i++] = 0;
+          stlen = i * sizeof (*supported_types);
+          break;
         }
+        case _K_vo_priority:
+          node.ainfo.vo_info.priority = v.i;
+          break;
+        case _K_ao_priority:
+          node.ainfo.ao_info.priority = v.i;
+          break;
+        case _K_decoder_priority:
+          node.ainfo.decoder_info.priority = v.i;
+          break;
+        case _K_demuxer_priority:
+          node.ainfo.demuxer_info.priority = v.i;
+          break;
+        case _K_input_priority:
+          node.ainfo.input_info.priority = v.i;
+          break;
+        case _K_post_type:
+          node.ainfo.post_info.type = v.u;
+          break;
+        case _K_config_key:
+          if (numcfgs < 255)
+            cfgentries[numcfgs++] = line;
+          break;
+        case _K_module_priority:
+          node.ainfo.module_info.priority = v.i;
+          break;
+        case _K_module_sub_type:
+          node.ainfo.module_info.sub_type = v.u;
+          break;
+        case _K_module_type:
+          strlcpy (node.ainfo.module_info.type, line, sizeof (node.ainfo.module_info.type));
+        default: ;
       }
     }
   }
