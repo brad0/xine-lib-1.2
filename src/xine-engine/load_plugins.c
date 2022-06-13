@@ -109,6 +109,8 @@ static void remove_segv_handler(void){
 #define CACHE_CATALOG_VERSION 5
 #define CACHE_CATALOG_VERSION_STR "5"
 
+#define MAX_DUPL_CFG_ENTRIES 256
+
 #define __Max(a,b) ((a) > (b) ? (a) : (b))
 static const uint8_t plugin_iface_versions[__Max(PLUGIN_TYPE_MAX, PLUGIN_XINE_MODULE) + 1] = {
   [PLUGIN_INPUT]         = INPUT_PLUGIN_IFACE_VERSION,
@@ -1002,6 +1004,7 @@ static inline int _plugin_info_equal(const plugin_info_t *a,
 typedef struct {
   config_values_t *v;
   plugin_node_t   *node;
+  cfg_entry_t     *cfg_entry;
 } new_entry_data_t;
 #else
 static void _attach_entry_to_node (plugin_node_t *node, char *key) {
@@ -1024,7 +1027,7 @@ static void _new_entry_cb (void *user_data, xine_cfg_entry_t *entry) {
   if (!d->node->config_entry_list)
     d->node->config_entry_list = xine_list_new ();
   if (d->node->config_entry_list && d->v->cur && !xine_list_find (d->node->config_entry_list, d->v->cur))
-    xine_list_push_back (d->node->config_entry_list, d->v->cur);
+    d->cfg_entry = d->v->cur, xine_list_push_back (d->node->config_entry_list, d->v->cur);
   (void)entry;
 #else
   plugin_node_t *node = (plugin_node_t *)user_data;
@@ -1210,11 +1213,21 @@ static void load_required_plugins(xine_t *this) {
   }
 }
 
+static int _cfg_entry_cmp (void *a, void *b) {
+  char **d = (char **)a, **e = (char **)b;
+  return *d < *e ? -1 : *d > *e ? 1 : 0;
+}
+
 /*
  *  save plugin list information to file (cached catalog)
  */
-static void save_plugin_list(xine_t *this, FILE *fp, xine_sarray_t *list) {
+typedef struct {
+  xine_sarray_t *list;
+  cfg_entry_t *entries[MAX_DUPL_CFG_ENTRIES];
+  uint32_t have;
+} _load_plugins_dupl_cfg_t;
 
+static void save_plugin_list (xine_t *this, FILE *fp, xine_sarray_t *list, _load_plugins_dupl_cfg_t *cfg) {
   int list_id = 0;
   int list_size;
 #define SAVE_PLUGIN_BUF_SIZE 4096
@@ -1355,6 +1368,20 @@ static void save_plugin_list(xine_t *this, FILE *fp, xine_sarray_t *list) {
       while ((entry = xine_list_next_value (node->config_entry_list, &ite))) {
         char *key_value;
 #ifdef FAST_SCAN_PLUGINS
+        if (cfg->have < MAX_DUPL_CFG_ENTRIES) {
+          int cfg_index;
+          cfg->entries[cfg->have] = entry;
+          cfg_index = xine_sarray_add (cfg->list, cfg->entries + cfg->have);
+          if (cfg_index < 0) {
+            char b2[80], *q = b2;
+            memcpy (q, "config_key=[", 12); q += 12;
+            xine_uint32_2str (&q, (cfg_entry_t **)xine_sarray_get (cfg->list, ~cfg_index) - cfg->entries);
+            memcpy (q, "]\n", 2); q += 2;
+            fwrite (b2, 1, q - b2, fp);
+            continue;
+          }
+          cfg->have++;
+        }
         pthread_mutex_lock (&this->config->config_lock);
         this->config->cur = entry;
         key_value = this->config->get_serialized_entry (this->config, NULL);
@@ -1493,7 +1520,12 @@ static _k_t _key_2_index (const char *key, size_t klen) {
 }
 
 static void load_plugin_list (xine_t *this, const char *filename, xine_sarray_t *plugins) {
-
+#ifdef FAST_SCAN_PLUGINS
+  struct {
+    cfg_entry_t *entries[MAX_DUPL_CFG_ENTRIES];
+    uint32_t have;
+  } cfg;
+#endif
   fat_node_t *first_in_file, node; /** << node.file.filename is not a xine_fast_string_t, never passed there. */
   size_t stlen, fnlen, idlen;
   /* We dont have that many types yet ;-) */
@@ -1517,6 +1549,9 @@ static void load_plugin_list (xine_t *this, const char *filename, xine_sarray_t 
   fnlen = 0;
   numcfgs = 0;
   first_in_file = NULL;
+#ifdef FAST_SCAN_PLUGINS
+  cfg.have = 0;
+#endif
 
   while (again) {
     _k_t index;
@@ -1647,7 +1682,27 @@ static void load_plugin_list (xine_t *this, const char *filename, xine_sarray_t 
 #endif
               cfgentries[numcfgs] = NULL;
               for (cfgentry = cfgentries; *cfgentry; cfgentry++) {
-                char *cfg_key = this->config->register_serialized_entry (this->config, *cfgentry);
+                char *cfg_key;
+#ifdef FAST_SCAN_PLUGINS
+                if (cfgentry[0][0] == '[') {
+                  const char *p = *cfgentry + 1;
+                  uint32_t cfg_index = xine_str2uint32 (&p);
+                  if (cfg_index < cfg.have) {
+                    if (!n->node.config_entry_list)
+                      n->node.config_entry_list = xine_list_new ();
+                    if (n->node.config_entry_list && cfg.entries[cfg_index] &&
+                      !xine_list_find (n->node.config_entry_list, cfg.entries[cfg_index]))
+                      xine_list_push_back (n->node.config_entry_list, cfg.entries[cfg_index]);
+                  }
+                  continue;
+                }
+                ned.cfg_entry = NULL;
+                cfg_key = this->config->register_serialized_entry (this->config, *cfgentry);
+                if (cfg.have < MAX_DUPL_CFG_ENTRIES)
+                  cfg.entries[cfg.have++] = ned.cfg_entry;
+#else
+                cfg_key = this->config->register_serialized_entry (this->config, *cfgentry);
+#endif
                 if (cfg_key) {
                   /* this node is a cached node */
 #ifdef FAST_SCAN_PLUGINS
@@ -1820,15 +1875,23 @@ static void save_catalog (xine_t *this) {
   memcpy (newname + nlen, ".new", 5);
 
   if ((fp = fopen (newname, "wb")) != NULL) {
+    _load_plugins_dupl_cfg_t cfg;
     int i;
+
+    cfg.list = xine_sarray_new (MAX_DUPL_CFG_ENTRIES, _cfg_entry_cmp);
+    xine_sarray_set_mode (cfg.list, XINE_SARRAY_MODE_UNIQUE);
+    cfg.have = 0;
 
     fwrite ("# this file is automatically created by xine, do not edit.\n\n"
             "cache_catalog_version=" CACHE_CATALOG_VERSION_STR "\n\n", 1, 85, fp);
 
     for (i = 0; i < PLUGIN_TYPE_MAX; i++) {
-      save_plugin_list (this, fp, this->plugin_catalog->plugin_lists[i]);
+      save_plugin_list (this, fp, this->plugin_catalog->plugin_lists[i], &cfg);
     }
-    save_plugin_list (this, fp, this->plugin_catalog->modules_list);
+    save_plugin_list (this, fp, this->plugin_catalog->modules_list, &cfg);
+
+    xine_sarray_delete (cfg.list);
+
     if (fclose(fp))
     {
       const char *err = strerror (errno);
