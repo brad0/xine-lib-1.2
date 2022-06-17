@@ -71,15 +71,20 @@ static inline uint32_t xine_find_byte (const char *s, uint32_t byte) {
   static const union {
     uint8_t b[4];
     uint32_t v;
-  } mask[7] = {
+  } mask[4] = {
     {{0xff, 0xff, 0xff, 0xff}},
     {{0x00, 0xff, 0xff, 0xff}},
     {{0x00, 0x00, 0xff, 0xff}},
     {{0x00, 0x00, 0x00, 0xff}},
-    {{0xff, 0x00, 0x00, 0x00}},
-    {{0x00, 0xff, 0x00, 0x00}},
-    {{0x00, 0x00, 0xff, 0x00}}
   };
+  static const uint8_t rest[32] = {
+    0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, /* big wndian */
+    0, 4, 3, 4, 2, 4, 3, 4, 1, 4, 3, 4, 2, 4, 3, 4  /* little endian */
+  };
+  const union {
+    uint32_t v;
+    uint8_t b[4];
+  } endian = {16};
   uint32_t w = (*p++ ^ eor) & mask[left].v;
   while (1) {
     w = w & 0x80808080 & ((w & 0x7f7f7f7f) + 0x01010101);
@@ -87,11 +92,10 @@ static inline uint32_t xine_find_byte (const char *s, uint32_t byte) {
       break;
     w = *p++ ^ eor;
   }
-  return ((const char *)p - s)
-    - ((w & mask[4].v) ? 4
-     : (w & mask[5].v) ? 3
-     : (w & mask[6].v) ? 2
-     : 1);
+  /* bits 31, 23, 15, 7 -> 3, 2, 1, 0 */
+  w = (w * 0x00204081) & 0xffffffff;
+  w >>= 28;
+  return ((const char *)p - s) - rest[endian.b[0] + w];
 }
 
 /* HAVE_ATOMIC_VARS: 0 = none, 1 = stdatomic.h, 2 = __atomic_*, 3 = __sync_* */

@@ -573,7 +573,7 @@ static int _insert_node (xine_t *this, plugin_file_t *file, fat_node_t *node_cac
   if (node_cache) {
     entry = node_cache;
   } else {
-    size_t idlen = strlen (info->id) + 1;
+    size_t idlen = xine_find_byte (info->id, 0) + 1;
     char *q;
     entry = malloc (sizeof (*entry) + num_supported_types * sizeof (uint32_t) + idlen);
     if (!entry)
@@ -1342,7 +1342,7 @@ static void save_plugin_list (xine_t *this, FILE *fp, xine_sarray_t *list, _load
       }
       case PLUGIN_XINE_MODULE: {
         const xine_module_info_t *module_info = node->info->special_info;
-        size_t type_len = strlen(module_info->type);
+        size_t type_len = xine_find_byte (module_info->type, 0);
         memcpy (q, "module_type=", 12); q += 12;
         memcpy (q, module_info->type, type_len); q += type_len;
         memcpy (q, "\nmodule_sub_type=", 17); q += 17;
@@ -1391,7 +1391,7 @@ static void save_plugin_list (xine_t *this, FILE *fp, xine_sarray_t *list, _load
         key_value = this->config->get_serialized_entry (this->config, entry);
 #endif
         if (key_value) {
-          size_t slen = strlen (key_value);
+          size_t slen = xine_find_byte (key_value, 0);
 #ifdef FAST_SCAN_PLUGINS
           lprintf ("  config key: %s, serialization: %zu bytes\n", entry->key, slen);
 #else
@@ -1823,7 +1823,7 @@ static size_t catalog_filename (xine_t *this, char *buf, size_t bsize, int creat
   if (!xdg_cache_home)
     return 0;
 
-  l1 = strlen (xdg_cache_home);
+  l1 = xine_find_byte (xdg_cache_home, 0);
   l2 = sizeof (PACKAGE) - 1;
   if (bsize < l1 + 1 + l2 + 1 + 14 + 1)
     return 0;
@@ -1948,7 +1948,7 @@ int _x_scan_plugins (xine_t *this_gen) {
   homedir = xine_get_homedir ();
   if (!homedir)
     return -1;
-  homelen = strlen (homedir);
+  homelen = xine_find_byte (homedir, 0);
   if (homelen > XSP_BUFSIZE - 16)
     homelen = XSP_BUFSIZE - 16;
 
@@ -1990,7 +1990,7 @@ int _x_scan_plugins (xine_t *this_gen) {
       start = stop + 1;
       collect_plugins (&this->x, buf, q, bufend);
     }
-    len = strlen (start);
+    len = xine_find_byte (start, 0);
     if (len > (size_t)(bufend - q))
       len = bufend - q;
     xine_small_memcpy (q, start, len); q += len;
@@ -2008,7 +2008,7 @@ int _x_scan_plugins (xine_t *this_gen) {
     collect_plugins (&this->x, buf, buf + homelen + 15, bufend);
 
     p = XINE_PLUGINROOT;
-    len = strlen (p);
+    len = sizeof (XINE_PLUGINROOT) - 1;
     xine_small_memcpy (buf, p, len);
     buf[len++] = '.';
     for (i = XINE_LT_AGE; i >= 0; i--) {
@@ -3406,7 +3406,7 @@ static char *_get_demux_strings (xine_t *self, int kind) {
           const char *s = kind ? cls->extensions : cls->mimetypes;
           if (s) {
             slitem->s = s;
-            size += (slitem->len = strlen (s));
+            size += (slitem->len = xine_find_byte (s, 0));
             slitem++;
           }
         }

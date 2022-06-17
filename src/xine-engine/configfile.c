@@ -622,7 +622,7 @@ static size_t config_make_sort_key (char *dest, const char *key, int *klen, int 
 
   /* entry name */
   b = p;
-  l = strlen ((const char *)b);
+  l = xine_find_byte ((const char *)b, 0);
   *klen = (b - (const uint8_t *)key) + l;
   if (l > (uint32_t)(e - q))
     l = e - q;
@@ -842,7 +842,7 @@ static cfg_entry_t *config_lookup_entry_int (config_values_t *this, const char *
     return entry;
   /* we did not find a match, maybe this is an old config entry name
    * trying to translate */
-  key = config_translate_key (key, tmp, strlen (key));
+  key = config_translate_key (key, tmp, xine_find_byte (key, 0));
   if (!key)
     return NULL;
   entry = &(config_insert (this, key, FIND_ONLY))->entry;
@@ -863,7 +863,7 @@ static char **str_array_dup (const char *const *from, uint32_t *n) {
   sitem = sizes;
   all = sizeof (char *);
   while (*fitem && (sitem < sizes + 256))
-    all += (*sitem++ = strlen (*fitem++) + 1) + sizeof (char *);
+    all += (*sitem++ = xine_find_byte (*fitem++, 0) + 1) + sizeof (char *);
   *sitem = 0;
   to = malloc (all);
   if (!to)
@@ -2093,9 +2093,9 @@ static char* config_get_serialized_entry (config_values_t *this, const char *key
     uint8_t *buf1, *buf2, *q;
 
     uint32_t total_len, buf_len;
-    uint32_t key_len         = entry->key         ? strlen (entry->key) : 0;
-    uint32_t str_default_len = entry->str_default ? strlen (entry->str_default) : 0;
-    uint32_t description_len = entry->description ? strlen (entry->description) : 0;
+    uint32_t key_len         = entry->key         ? xine_find_byte (entry->key, 0) : 0;
+    uint32_t str_default_len = entry->str_default ? xine_find_byte (entry->str_default, 0) : 0;
+    uint32_t description_len = entry->description ? xine_find_byte (entry->description, 0) : 0;
     uint32_t help_len        = entry->help        ? xine_ref_string_len (entry->help) : 0;
     uint32_t value_len[256];
     uint32_t value_count, i;
@@ -2110,7 +2110,7 @@ static char* config_get_serialized_entry (config_values_t *this, const char *key
     cur_value = entry->enum_values;
     if (cur_value) {
       while (*cur_value && (value_count < (sizeof (value_len) / sizeof (value_len[0])))) {
-        value_len[value_count] = strlen (*cur_value);
+        value_len[value_count] = xine_find_byte (*cur_value, 0);
         total_len += 4 + value_len[value_count];
         value_count++;
         cur_value++;
