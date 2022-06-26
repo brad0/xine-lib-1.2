@@ -206,7 +206,7 @@ extern void *(* xine_fast_memcpy)(void *to, const void *from, size_t len) XINE_P
 static inline void *xine_small_memcpy (void *to, const void *from, size_t len) {
   void *t2 = to;
   size_t l2 = len;
-#    if !defined(__clang__)
+#    if !defined(__clang__) && !defined(__cplusplus)
   __asm__ __volatile__ (
     "cld\n\trep movsb"
     : "=S" (from), "=D" (t2), "=c" (l2), "=m" (*(struct {char foo[len];} *)to)
