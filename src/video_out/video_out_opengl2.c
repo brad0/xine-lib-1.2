@@ -324,7 +324,9 @@ static void opengl2_accel_lock (vo_frame_t *frame, int lock) {
   (void)lock;
 }
 
-static const char * const bicubic_pass1_args[] = {"ARB", "tex", "lut", "spline", NULL};
+typedef char opengl2_shader_arg_name_t[8];
+
+static const opengl2_shader_arg_name_t bicubic_pass1_args[] = {"ARB", "tex", "lut", "spline", ""};
 static const char bicubic_pass1_frag[] =
 "#extension GL_ARB_texture_rectangle : enable\n"
 "uniform sampler2DRect tex, lut;\n"
@@ -340,7 +342,7 @@ static const char bicubic_pass1_frag[] =
 "    gl_FragColor = sum;\n"
 "}\n";
 
-static const char * const bicubic_pass2_args[] = {"ARB", "tex", "lut", "spline", NULL};
+static const opengl2_shader_arg_name_t bicubic_pass2_args[] = {"ARB", "tex", "lut", "spline", ""};
 static const char bicubic_pass2_frag[] =
 "#extension GL_ARB_texture_rectangle : enable\n"
 "uniform sampler2DRect tex, lut;\n"
@@ -426,7 +428,7 @@ static int create_lut_texture( opengl2_driver_t *that )
   return 1;
 }
 
-static const char * const blur_sharpen_args[] = {"ARB", "tex", "mid", "side", "corn", NULL};
+static const opengl2_shader_arg_name_t blur_sharpen_args[] = {"ARB", "tex", "mid", "side", "corn", ""};
 static const char blur_sharpen_frag[] =
 "#extension GL_ARB_texture_rectangle : enable\n"
 "uniform sampler2DRect tex;\n"
@@ -446,7 +448,7 @@ static const char blur_sharpen_frag[] =
 "  gl_FragColor = c1 ;\n"
 "}\n";
 
-static const char * const yuv420_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "texU", "texV", NULL};
+static const opengl2_shader_arg_name_t yuv420_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "texU", "texV", ""};
 static const char yuv420_frag[] =
 "uniform sampler2D texY, texU, texV;\n"
 "uniform vec4 r_coefs, g_coefs, b_coefs;\n"
@@ -465,7 +467,7 @@ static const char yuv420_frag[] =
 "    gl_FragColor = rgb;\n"
 "}\n";
 
-static const char * const yuv420j_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "tex_U_V", NULL};
+static const opengl2_shader_arg_name_t yuv420j_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "tex_U_V", ""};
 static const char yuv420j_frag[] =
 "uniform sampler2D texY, tex_U_V;\n"
 "uniform vec4 r_coefs, g_coefs, b_coefs;\n"
@@ -485,7 +487,7 @@ static const char yuv420j_frag[] =
 "    gl_FragColor = rgb;\n"
 "}\n";
 
-static const char * const nv12_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "texUV", NULL};
+static const opengl2_shader_arg_name_t nv12_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "texUV", ""};
 static const char nv12_frag[] =
 "uniform sampler2D texY, texUV;\n"
 "uniform vec4 r_coefs, g_coefs, b_coefs;\n" 
@@ -504,18 +506,18 @@ static const char nv12_frag[] =
 "    gl_FragColor = rgb;\n"
 "}\n";
 
-static const char * const yuv422_args[] = {"r_coefs", "g_coefs", "b_coefs", "texYUV", "yuy2vals", NULL};
+static const opengl2_shader_arg_name_t yuv422_args[] = {"r_coefs", "g_coefs", "b_coefs", "texYUV", "yuy2v", ""};
 static const char yuv422_frag[] =
 "uniform sampler2D texYUV;\n"
 "uniform vec4 r_coefs, g_coefs, b_coefs;\n"
-"uniform vec2 yuy2vals;\n"
+"uniform vec2 yuy2v;\n"
 "void main(void) {\n"
 "    vec4 rgba;\n"
 "    vec4 yuv;\n"
 "    vec4 coord = gl_TexCoord[0].xyxx;\n"
-"    float group_x = floor (coord.x * yuy2vals.x);\n"
-"    coord.z = (group_x + 0.25) * yuy2vals.y;\n"
-"    coord.w = (group_x + 0.75) * yuy2vals.y;\n"
+"    float group_x = floor (coord.x * yuy2v.x);\n"
+"    coord.z = (group_x + 0.25) * yuy2v.y;\n"
+"    coord.w = (group_x + 0.75) * yuy2v.y;\n"
 "    yuv.r = texture2D (texYUV, coord.xy).r;\n"
 "    yuv.g = texture2D (texYUV, coord.zy).$;\n"
 "    yuv.b = texture2D (texYUV, coord.wy).$;\n"
@@ -528,8 +530,7 @@ static const char yuv422_frag[] =
 "}\n";
 
 static int opengl2_build_program (opengl2_driver_t *this,
-  opengl2_program_t *prog, const char *source, const char *name,
-  const char * const *arg_names) {
+  opengl2_program_t *prog, const char *source, const char *name, const opengl2_shader_arg_name_t *arg_names) {
   const char *s = source;
   GLint length;
   GLchar *log;
@@ -594,11 +595,11 @@ static int opengl2_build_program (opengl2_driver_t *this,
 
   {
     unsigned int u;
-    if (!strcmp (arg_names[0], "ARB")) {
-      for (u = 0; arg_names[u + 1]; u++)
+    if (!memcmp (arg_names[0], "ARB", 4)) {
+      for (u = 0; arg_names[u + 1][0]; u++)
         prog->args[u] = glGetUniformLocationARB (prog->program, arg_names[u + 1]);
     } else {
-      for (u = 0; arg_names[u]; u++)
+      for (u = 0; arg_names[u][0]; u++)
         prog->args[u] = glGetUniformLocation (prog->program, arg_names[u]);
     }
     for (; u < sizeof (prog->args) / sizeof (prog->args[0]); u++)
@@ -2222,3 +2223,5 @@ const plugin_info_t xine_plugin_info[] EXPORTED = {
   { PLUGIN_VIDEO_OUT, 22, "opengl2", XINE_VERSION_CODE, &vo_info_opengl2_wl, opengl2_init_class_wl },
   { PLUGIN_NONE, 0, NULL, 0, NULL, NULL }
 };
+
+
