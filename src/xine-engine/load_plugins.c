@@ -1213,6 +1213,11 @@ static void load_required_plugins(xine_t *this) {
   }
 }
 
+static unsigned int _cfg_entry_hash (void *a) {
+  char **d = (char **)a;
+  return ((uintptr_t)(*d) >> 4) & 127;
+}
+
 static int _cfg_entry_cmp (void *a, void *b) {
   char **d = (char **)a, **e = (char **)b;
   return *d < *e ? -1 : *d > *e ? 1 : 0;
@@ -1879,6 +1884,8 @@ static void save_catalog (xine_t *this) {
     int i;
 
     cfg.list = xine_sarray_new (MAX_DUPL_CFG_ENTRIES, _cfg_entry_cmp);
+    /* this is mainly a test :-) */
+    xine_sarray_set_hash (cfg.list, _cfg_entry_hash, 128);
     xine_sarray_set_mode (cfg.list, XINE_SARRAY_MODE_UNIQUE);
     cfg.have = 0;
 
