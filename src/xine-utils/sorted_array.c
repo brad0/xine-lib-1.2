@@ -27,6 +27,7 @@
 #include <string.h>
 #include <xine/attributes.h>
 #include <xine/sorted_array.h>
+#include <xine/os_types.h>
 
 #define MIN_CHUNK_SIZE 64
 
@@ -153,31 +154,44 @@ int xine_sarray_binary_search (xine_sarray_t *sarray, void *key) {
   return sarray->find (sarray, key);
 }
 
+static int _xine_sarray_dummy_comp (void *item1, void *item2) {
+  intptr_t d = (intptr_t)item1, e = (intptr_t)item2;
+
+  return d < e ? -1 : d > e ? 1 : 0;
+}
+
 /* Constructor */
 xine_sarray_t *xine_sarray_new (size_t initial_size, xine_sarray_comparator_t comparator) {
   xine_sarray_t *new_sarray;
 
+  if (!comparator)
+    comparator = _xine_sarray_dummy_comp;
   if (initial_size == 0)
     initial_size = MIN_CHUNK_SIZE;
+
   new_sarray = malloc (sizeof (*new_sarray) + (initial_size - 1) * sizeof (void *));
   if (!new_sarray)
     return NULL;
+
+  new_sarray->size            = 0;
+  new_sarray->last_add[0]     = 0;
+  new_sarray->last_add[1]     = 0;
+  new_sarray->same_dir        = 0;
+  new_sarray->hash.table      = NULL;
+  new_sarray->hash.user_get   = NULL;
+  new_sarray->hash.start      = 0;
+  new_sarray->hash.stop       = 0;
+  new_sarray->hash.value      = 0;
+  new_sarray->hash.last_value = 0;
+
   new_sarray->chunk_size = initial_size;
   new_sarray->comparator = comparator;
   new_sarray->find       = _xine_sarray_find_default;
   new_sarray->chunk      = &new_sarray->default_chunk[0];
-  new_sarray->size       = 0;
   new_sarray->mode       = XINE_SARRAY_MODE_DEFAULT;
-  new_sarray->last_add[0]= 0;
-  new_sarray->last_add[1]= 0;
-  new_sarray->same_dir   = 0;
-  new_sarray->hash.table = NULL;
-  new_sarray->hash.user_get = NULL;
-  new_sarray->hash.get = _xine_sarray_hash_none;
-  new_sarray->hash.size = 1;
-  new_sarray->hash.start = 0;
-  new_sarray->hash.stop = 0;
-  new_sarray->hash.value = 0;
+  new_sarray->hash.get   = _xine_sarray_hash_none;
+  new_sarray->hash.size  = 1;
+
   return new_sarray;
 }
 
@@ -196,20 +210,19 @@ void xine_sarray_set_hash (xine_sarray_t *sarray, xine_sarray_hash_func_t hash_f
     return;
   if (sarray->hash.user_get == hash_func)
     return;
+
   free (sarray->hash.table);
   sarray->hash.table = NULL;
   sarray->hash.user_get = NULL;
   sarray->hash.get = _xine_sarray_hash_none;
   sarray->hash.size = 1;
+
   if (hash_func && (hash_size > 1) && (hash_size <= 4096) &&
     ((sarray->hash.table = calloc (1, (hash_size + 1) * sizeof (*sarray->hash.table))))) {
     sarray->hash.user_get = hash_func;
     sarray->hash.get = _xine_sarray_hash_get;
     sarray->hash.size = hash_size;
   }
-  sarray->hash.start = 0;
-  sarray->hash.stop = 0;
-  sarray->hash.value = 0;
 }
 
 size_t xine_sarray_size (const xine_sarray_t *sarray) {
