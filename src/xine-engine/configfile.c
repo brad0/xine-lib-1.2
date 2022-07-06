@@ -2417,6 +2417,30 @@ static char* config_register_serialized_entry (config_values_t *this, const char
   return NULL;
 }
 
+static unsigned int _config_fat_entry_hash (void *a) {
+  fat_cfg_entry_t *d = (fat_cfg_entry_t *)a;
+  const uint8_t *p;
+  unsigned int hash;
+
+  if (_config_is_fat_entry (d)) {
+    p = (const uint8_t *)d->internal_key;
+    hash = *p;
+    return hash < 15 ? hash : 15;
+  }
+  /* should not happen (user manually added entry) */
+  /* section name */
+  p = (const uint8_t *)d->entry.key;
+  while (1) {
+    while (*p > '.')
+      p++;
+    if (!*p || (*p == '.'))
+      break;
+    p++;
+  }
+  hash = config_section_enum ((const uint8_t *)d->entry.key, p - (const uint8_t *)d->entry.key);
+  return hash ? hash : 15;
+}
+
 static int _config_fat_entry_cmp (void *a, void *b) {
   char buf1[MAX_SORT_KEY + 32], buf2[MAX_SORT_KEY + 32], *fs1, *fs2;
   fat_cfg_entry_t *d = (fat_cfg_entry_t *)a;
@@ -2491,6 +2515,8 @@ config_values_t *_x_config_init (void) {
 
   this->key_index = xine_sarray_new (1024, _config_fat_entry_cmp);
   xine_sarray_set_mode (this->key_index, XINE_SARRAY_MODE_UNIQUE);
+  /* just an optimization attempt :-) */
+  xine_sarray_set_hash (this->key_index, _config_fat_entry_hash, 16);
 
   return &this->config;
 }
