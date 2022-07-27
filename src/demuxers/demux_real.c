@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2018 the xine project
+ * Copyright (C) 2000-2022 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -1684,9 +1684,10 @@ static int demux_real_send_chunk(demux_plugin_t *this_gen) {
       this->audio_stream->audio_time = timestamp;
     else
       timestamp = this->audio_stream->audio_time;
-    /* nasty kludge, maybe this is somewhere in mdpr? */
+    /* nasty kludge was here due to a ff_audio_dec bug.
     if (this->audio_stream->buf_type == BUF_AUDIO_COOK)
       timestamp += 120;
+    */
     pts = (int64_t) timestamp * 90;
 
     /* if we have a seekable stream then use the timestamp for the data
