@@ -1479,3 +1479,118 @@ int xine_ref_string_unref (char **s) {
   }
   return --h->refs;
 }
+
+
+#define XPQ_BACKLOG_LD 3
+#define XPQ_BACKLOG_SIZE (1 << XPQ_BACKLOG_LD)
+#define XPQ_BACKLOG_MASK (XPQ_BACKLOG_SIZE - 1)
+
+typedef enum {
+  XPQ_A_NONE = 0,
+  XPQ_A_STALL,
+  XPQ_A_PUT,
+  XPQ_A_READY,
+  XPQ_A_GET
+} xine_pts_queue_action_t;
+
+struct xine_pts_queue_s {
+  struct {
+    int64_t last_pts;
+    uint64_t pos;
+    struct {
+      int64_t pts;
+      uint64_t pos;
+    } backlog[XPQ_BACKLOG_SIZE];
+    uint32_t ring_pos;
+  } put;
+  struct {
+    uint64_t pos;
+    uint32_t bytes;
+    uint32_t num;
+  } get;
+  xine_pts_queue_action_t last_action;
+};
+
+xine_pts_queue_t *xine_pts_queue_new (void) {
+  xine_pts_queue_t *q = calloc (1, sizeof (*q));
+  return q;
+}
+
+void xine_pts_queue_reset (xine_pts_queue_t *q) {
+  if (!q)
+    return;
+  memset (q, 0, sizeof (*q));
+}
+
+void xine_pts_queue_put (xine_pts_queue_t *q, size_t bytes, int64_t pts) {
+  xine_pts_queue_action_t a = bytes ? XPQ_A_PUT : XPQ_A_READY;
+  if (!q)
+    return;
+  if (pts && (pts != q->put.last_pts)) {
+    uint32_t u = q->put.ring_pos;
+    q->put.last_pts = pts;
+    if (q->last_action != XPQ_A_STALL) {
+      u = (u + 1) & XPQ_BACKLOG_MASK;
+    } else {
+      a = XPQ_A_STALL;
+      q->get.pos = q->put.backlog[u].pos;
+    }
+    q->put.ring_pos = u;
+    if (q->put.backlog[u].pts) {
+      /* backlog overrun. parser seems be dropping data. */
+      q->get.pos = q->put.backlog[u].pos;
+      memset (q->put.backlog, 0, sizeof (q->put.backlog));
+      a = XPQ_A_STALL;
+    }
+    q->put.backlog[u].pts = pts;
+    q->put.backlog[u].pos = q->put.pos;
+  }
+  q->put.pos += bytes;
+  q->last_action = a;
+}
+    
+int64_t xine_pts_queue_get (xine_pts_queue_t *q, size_t bytes) {
+  int64_t pts = 0;
+  uint32_t u;
+  if (!q)
+    return 0;
+  /* do _not_ do this (see combined/ffmepeg/ff_audio_decoder.c. */
+  /*
+  if (!bytes)
+    return 0;
+  */
+  /* TODO: parser dropped data. */
+  /* find suitable pts, or 0. */
+  u = q->put.ring_pos;
+  do {
+    if (q->put.backlog[u].pos <= q->get.pos)
+      break;
+    u = (u + XPQ_BACKLOG_SIZE - 1) & XPQ_BACKLOG_MASK;
+  } while (u != q->put.ring_pos);
+  if (q->put.backlog[u].pos <= q->get.pos) {
+    pts = q->put.backlog[u].pts;
+    q->put.backlog[u].pos = 0;
+    q->put.backlog[u].pts = 0;
+  }
+  /* advance. */
+  q->get.pos += bytes;
+  /* parser returned more than it has (filler frames, generated heads). */
+  if (q->get.pos > q->put.pos)
+    q->get.pos = q->put.pos;
+  /* frame size stats. */
+  q->get.bytes += bytes;
+  q->get.num++;
+  if ((q->get.bytes | q->get.num) & 0x80000000) {
+    q->get.bytes >>= 1;
+    q->get.num >>= 1;
+  }
+  q->last_action = XPQ_A_GET;
+  return pts;
+}
+
+void xine_pts_queue_delete (xine_pts_queue_t **q) {
+  if (q && *q) {
+    free (*q);
+    *q = NULL;
+  }
+}

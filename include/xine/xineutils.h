@@ -776,6 +776,21 @@ size_t xine_ref_string_len (const char *s) XINE_PROTECTED;
 /** same as _x_freep if s is _not_ a xine reference counted string. */
 int xine_ref_string_unref (char **s) XINE_PROTECTED;
 
+/** stream parsers do delay data, but often do not care about the frame pts
+ *  that need to be delayed as well. this may help here. */
+#define XINE_PTS_QUEUE 1
+typedef struct xine_pts_queue_s xine_pts_queue_t;
+/** create a new instance. */
+xine_pts_queue_t *xine_pts_queue_new (void) XINE_PROTECTED;
+/** reset after a stream seek. */
+void xine_pts_queue_reset (xine_pts_queue_t *queue) XINE_PROTECTED;
+/** tell what the parser has consumed. pts == 0 if unknown. */
+void xine_pts_queue_put (xine_pts_queue_t *queue, size_t bytes, int64_t pts) XINE_PROTECTED;
+/** tell what the parser has delivered, and get the filtered pts or 0. */
+int64_t xine_pts_queue_get (xine_pts_queue_t *queue, size_t bytes) XINE_PROTECTED;
+/** you no longer need the queue. */
+void xine_pts_queue_delete (xine_pts_queue_t **queue) XINE_PROTECTED;
+
 /* don't harm following code */
 #ifdef extern
 #  undef extern
