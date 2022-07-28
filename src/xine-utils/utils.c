@@ -1554,11 +1554,6 @@ int64_t xine_pts_queue_get (xine_pts_queue_t *q, size_t bytes) {
   uint32_t u;
   if (!q)
     return 0;
-  /* do _not_ do this (see combined/ffmepeg/ff_audio_decoder.c. */
-  /*
-  if (!bytes)
-    return 0;
-  */
   /* TODO: parser dropped data. */
   /* find suitable pts, or 0. */
   u = q->put.ring_pos;
@@ -1569,8 +1564,11 @@ int64_t xine_pts_queue_get (xine_pts_queue_t *q, size_t bytes) {
   } while (u != q->put.ring_pos);
   if (q->put.backlog[u].pos <= q->get.pos) {
     pts = q->put.backlog[u].pts;
-    q->put.backlog[u].pos = 0;
-    q->put.backlog[u].pts = 0;
+    /* bytes == 0: just peek. bytes != 0: consume. */
+    if (bytes) {
+      q->put.backlog[u].pos = 0;
+      q->put.backlog[u].pts = 0;
+    }
   }
   /* advance. */
   q->get.pos += bytes;

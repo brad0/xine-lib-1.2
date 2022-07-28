@@ -1026,22 +1026,32 @@ static int ff_audio_decode (ff_audio_decoder_t *this) {
     this->send.len = 0;
   }
 #  else /* XFF_AUDIO < 4 */
-  consumed = avcodec_decode_audio3 (this->context, this->decode.buf, this->decode.len, this->avpkt);
+  {
+    int slen = this->send.len;
+    consumed = avcodec_decode_audio3 (this->context, this->send.buf, &slen, this->avpkt);
+    if (slen > 0)
+      this->send.len = slen;
+  }
   got_frame = consumed >= 0;
   ff_map_channels (this);
 #  endif
 #else /* #if XFF_AUDIO < 3 */
-  consumed = avcodec_decode_audio2 (this->context, this->decode.buf, this->decode.len, buf, size);
+  {
+    int slen = this->send.len;
+    consumed = avcodec_decode_audio2 (this->context, this->send.buf, &slen, this->decode.buf, this->decode.len);
+    if (slen > 0)
+      this->send.len = slen;
+  }
   got_frame = consumed >= 0;
   ff_map_channels (this);
 #endif
 
   if (consumed >= 0) {
-    if (this->decode.buf)
-      this->decode.buf += consumed;
+    this->decode.buf += consumed;
     this->decode.len -= consumed;
     return got_frame;
   } else {
+    this->decode.buf += this->decode.len;
     this->decode.len = 0;
     this->send.len = 0;
     xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
@@ -1100,15 +1110,18 @@ static void ff_audio_decode_data (audio_decoder_t *this_gen, buf_element_t *buf)
           this->send.len = AVCODEC_MAX_AUDIO_FRAME_SIZE;
           if (!ff_audio_decode (this)) {
             have_len -= this->decode.len;
-            pts = xine_pts_queue_get (this->pts_queue, have_len);
+            xine_pts_queue_get (this->pts_queue, have_len);
             if (have_len > 0)
               continue;
             /* nothing used and nothing sent??
              * a) ADTS probe running (< 16k bytes)
              * b) we can play this all day, or drop the undigestible after a while. */
             if (this->size >= (64 << 10)) {
+              this->decode.buf += this->decode.len;
+              this->decode.len = 0;
+              xine_pts_queue_get (this->pts_queue, this->parse.len);
+              this->parse.buf += this->parse.len;
               this->parse.len = 0;
-              this->size = 0;
             }
             break;
           }
