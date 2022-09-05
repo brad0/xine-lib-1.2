@@ -30,6 +30,7 @@ extern "C" {
 #include <stddef.h>
 #include <pthread.h>
 
+#include <time.h>
 #ifdef WIN32
 #else
 #  include <sys/time.h>
@@ -790,6 +791,34 @@ void xine_pts_queue_put (xine_pts_queue_t *queue, size_t bytes, int64_t pts) XIN
 int64_t xine_pts_queue_get (xine_pts_queue_t *queue, size_t bytes) XINE_PROTECTED;
 /** you no longer need the queue. */
 void xine_pts_queue_delete (xine_pts_queue_t **queue) XINE_PROTECTED;
+
+/** xine timespec magic. */
+#define XINE_TS 1
+/** XINE_TS >= 1: Well.
+ *  libcurl.curl_getdate () fails on plain "01 January 1970 00:00:04 GMT".
+ *  shell.date fails on "2020-08-31T23:55:00.000+02:00".
+ *  here comes yet another "we can do better" attempt:
+ *  input:
+ *    ts: the fallback or relative base time.
+ *    string: the date/time in some halfway common format.
+ *  output:
+ *    ts: what we got.
+ *    return: 0 (OK) or some Exxx error code. */
+int xine_ts_from_string (struct timespec *ts, const char *string) XINE_PROTECTED;
+/** XINE_TS >= 1: a += b. */
+void xine_ts_add (struct timespec *a, const struct timespec *b) XINE_PROTECTED;
+/** XINE_TS >= 1: a -= b. */
+void xine_ts_sub (struct timespec *a, const struct timespec *b) XINE_PROTECTED;
+/** XINE_TS >= 1: ts * timebase. */
+int64_t xine_ts_to_timebase (const struct timespec *ts, uint32_t timebase) XINE_PROTECTED;
+
+/** xine rational numbers. */
+#define XINE_RATS 1
+typedef struct {
+  int64_t num, den;
+} xine_rats_t;
+/** XINE_RATS >= 1: shorten value. */
+void xine_rats_shorten (xine_rats_t *value) XINE_PROTECTED;
 
 /* don't harm following code */
 #ifdef extern
