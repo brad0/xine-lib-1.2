@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2013-2021 the xine project
+ * Copyright (C) 2013-2022 the xine project
  * Copyright (C) 2013-2020 Petri Hintukainen <phintuka@users.sourceforge.net>
  *
  * This file is part of xine, a free video player.
@@ -29,6 +29,7 @@
 #include <pthread.h>
 #include <errno.h>
 
+#include <libavutil/avutil.h>
 #include <libavformat/avformat.h>
 #include <libavformat/avio.h>
 
@@ -922,3 +923,4 @@ void *init_avformat_demux_plugin (xine_t *xine, const void *data) {
   (void)data;
   return (demux_class_t *)&this;
 }
+
