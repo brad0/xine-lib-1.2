@@ -29,6 +29,7 @@
 #include <pthread.h>
 
 #include <libavutil/avutil.h>
+#include <libavcodec/avcodec.h>
 #include <libavformat/avio.h>
 
 #define LOG_MODULE "libavio"
