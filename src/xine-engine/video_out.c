@@ -1857,7 +1857,7 @@ static vo_frame_t *vo_ready_get_dupl (vos_t *this, vo_frame_t *s) {
  * to avoid deadlocks we don't use vo_free_queue_get ()
  * but vo_*_get_dupl () instead.
  */
-static vo_frame_t *duplicate_frame (vos_t *this, vo_frame_t *img) {
+static vo_frame_t *duplicate_frame (vos_t *this, vo_frame_t *img, int locks) {
   vo_frame_t *dupl;
 
   if (!img)
@@ -1874,7 +1874,7 @@ static vo_frame_t *duplicate_frame (vos_t *this, vo_frame_t *img) {
   }
 
   pthread_mutex_lock (&dupl->mutex);
-  dupl->lock_counter   = 1;
+  dupl->lock_counter   = locks;
   dupl->width          = img->width;
   dupl->height         = img->height;
   dupl->ratio          = img->ratio;
@@ -2017,7 +2017,25 @@ static vo_frame_t *next_frame (vos_t *this, int64_t *vpts) {
       img = img->next;
     }
     this->rp.last_flushed = keep[1];
-    if (this->rp.last_flushed) {
+    do {
+      if (!this->rp.last_flushed)
+        break;
+      /* if filler frame might be tied to a flushing hwaccel decoder,
+       * do not stand in the way there. newer vdpau_radeonsi is known to
+       * crash on this. if duplicating the frame should not be enough,
+       * we might need to drop the filler entirely. */
+      if (this->rp.last_flushed->proc_duplicate_frame_data) {
+        vo_frame_t *dupl = duplicate_frame (this, this->rp.last_flushed, 2);
+        if (!vo_frame_dec2_lock_int (this, this->rp.last_flushed)) {
+          *add = this->rp.last_flushed;
+          add = &this->rp.last_flushed->next;
+          a++;
+        }
+        this->rp.last_flushed = dupl;
+        if (!dupl)
+          break;
+        vo_reref (this, dupl);
+      }
       this->rp.last_flushed->next = NULL;
       if (!this->grab.last_frame) { /* rare late setting */
         vo_frame_inc_lock (this->rp.last_flushed);
@@ -2025,7 +2043,7 @@ static vo_frame_t *next_frame (vos_t *this, int64_t *vpts) {
         this->grab.last_frame = this->rp.last_flushed;
         pthread_mutex_unlock (&this->grab.lock);
       }
-    }
+    } while (0);
     /* Override with first frame. */
     if (keep[0]) {
       keep[0]->vpts = *vpts;
@@ -2038,8 +2056,15 @@ static vo_frame_t *next_frame (vos_t *this, int64_t *vpts) {
     /* Make sure clients dont miss this. */
     if (this->rp.need_flush_signal) {
       pthread_mutex_lock (&this->display_queue.mutex);
+      this->num_frames_delivered = 0;
+      this->num_frames_skipped = 0;
+      this->num_frames_discarded = 0;
       pthread_cond_broadcast (&this->display_queue.done_flushing);
       pthread_mutex_unlock (&this->display_queue.mutex);
+    } else {
+      this->num_frames_delivered = 0;
+      this->num_frames_skipped = 0;
+      this->num_frames_discarded = 0;
     }
     /* Report success. */
     if (n) {
@@ -2047,6 +2072,7 @@ static vo_frame_t *next_frame (vos_t *this, int64_t *vpts) {
         LOG_MODULE ": flushed out %d frames (now=%"PRId64", discard=%d).\n",
         n, *vpts, this->display_queue.discard_frames);
     }
+    /* done */
     this->redraw_needed = 0;
     *vpts = 0;
     return keep[0];
@@ -2114,7 +2140,10 @@ static vo_frame_t *next_frame (vos_t *this, int64_t *vpts) {
         img->vpts, diff);
     }
 
+    /* lock to inform decodeer_thread.vo_frame_draw () earlier. */
+    pthread_mutex_lock (&this->display_queue.mutex);
     this->num_frames_discarded++;
+    pthread_mutex_unlock (&this->display_queue.mutex);
 
     img = vo_ready_pop (this);
 
@@ -2298,7 +2327,7 @@ static void paused_loop( vos_t *this, int64_t vpts )
       if (!f) {
         check_redraw_needed (this, vpts);
         if (this->redraw_needed) {
-          f = duplicate_frame (this, this->grab.last_frame);
+          f = duplicate_frame (this, this->grab.last_frame, 1);
           if (f) {
             vo_reref (this, f);
             f->vpts = vpts;
@@ -2409,7 +2438,7 @@ static void *video_out_loop (void *this_gen) {
         if (this->grab.last_frame && (this->redraw_needed == 1)) {
           lprintf ("generating still frame (vpts = %" PRId64 ") \n", vpts);
           /* keep playing still frames */
-          img = duplicate_frame (this, this->grab.last_frame);
+          img = duplicate_frame (this, this->grab.last_frame, 1);
           if (img) {
             vo_reref (this, img);
             img->vpts = vpts;
@@ -3330,3 +3359,4 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
 
   return &this->vo;
 }
+

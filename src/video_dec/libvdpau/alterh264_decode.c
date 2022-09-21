@@ -1,5 +1,5 @@
 /* kate: space-indent on; indent-width 2; mixedindent off; indent-mode cstyle; remove-trailing-space on;
- * Copyright (C) 2008-2021 the xine project
+ * Copyright (C) 2008-2022 the xine project
  * Copyright (C) 2008 Christophe Thommeret <hftom@free.fr>
  *
  * This file is part of xine, a free video player.
@@ -87,7 +87,7 @@ static __attribute__((format (printf, 3, 4))) int vdpau_h264_alter_logg (void *u
          : level == VDEC_HW_H264_LOGG_INFO ? XINE_VERBOSITY_DEBUG
          : /* VDEC_HW_H264_LOGG_DEBUG */ XINE_VERBOSITY_DEBUG + 1;
 
-  if (l2 >= this->stream->xine->verbosity) {
+  if (l2 <= this->stream->xine->verbosity) {
     va_list va;
 
     va_start (va, fmt);
@@ -118,7 +118,8 @@ static int vdpau_h264_alter_frame_new (void *user_data, vdec_hw_h264_frame_t *fr
   img->pts = frame->pts;
   img->duration = frame->duration;
   img->progressive_frame = frame->progressive_frame;
-  img->bad_frame = frame->bad_frame;
+  /* try to view small errors as well. */
+  img->bad_frame = frame->bad_frame > 1;
   this->used += 1;
   if (this->used > 19) {
     xprintf (this->stream->xine, XINE_VERBOSITY_LOG,
@@ -281,7 +282,7 @@ static int vdpau_h264_alter_frame_render (void *user_data, vdec_hw_h264_frame_t 
     data.aspect = frame->ratio;
     xine_event_send (this->stream, &event);
   }
-  return 1;
+  return st == VDP_STATUS_OK;
 }
 
 static int vdpau_h264_alter_frame_ready (void *user_data, vdec_hw_h264_frame_t *frame) {
