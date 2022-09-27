@@ -108,11 +108,14 @@ static const VdpOutputSurfaceRenderBlendState blend = {
 
 typedef struct {
   VdpOutputSurface  surface;
-  uint32_t          width;
-  uint32_t          height;
-  uint32_t          size;
+  unsigned int      width, height, size;
 } vdpau_output_surface_t;
 
+typedef struct {
+  VdpVideoSurface surface;
+  VdpChromaType   chroma;
+  unsigned int    width, height, a_width, a_height;
+} vdpau_video_surface_t;
 
 typedef struct {
   xine_grab_video_frame_t grab_frame;
@@ -130,7 +133,8 @@ typedef struct {
   int                width, height, format, flags;
   double             ratio;
 
-  int                a_width, a_height;
+  vdpau_video_surface_t surf;
+
   int                surface_cleared_nr;
 
   vdpau_accel_t     vdpau_accel_data;
@@ -347,9 +351,7 @@ typedef struct {
   VdpRect             ovl_video_dest_rect;
   vdpau_output_surface_t ovl_main_render_surface;
 
-  VdpVideoSurface      soft_surface;
-  uint32_t             soft_surface_width;
-  uint32_t             soft_surface_height;
+  vdpau_video_surface_t soft_surface;
   int                  soft_surface_format;
 
 #define NOUTPUTSURFACEBUFFER  25
@@ -358,13 +360,11 @@ typedef struct {
   int                  num_big_output_surfaces_created;
 
 #define NOUTPUTSURFACE 8
-  VdpOutputSurface     output_surface[NOUTPUTSURFACE];
+  vdpau_output_surface_t output_surfaces[NOUTPUTSURFACE];
   uint8_t              init_queue;
   uint8_t              queue_user_length;
   uint8_t              queue_length;
   uint8_t              current_output_surface;
-  uint32_t             output_surface_width[NOUTPUTSURFACE];
-  uint32_t             output_surface_height[NOUTPUTSURFACE];
 
   vdpau_grab_video_frame_t *pending_grab_request;
   pthread_mutex_t      grab_lock;
@@ -459,10 +459,92 @@ static void vdpau_unlockdisplay (vo_frame_t *frame) {
 
 #define VDPAU_IF_ERROR(msg) \
   if (st != VDP_STATUS_OK) \
-    xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: " msg ": %s.\n", this->a.b.vdp_get_error_string (st))
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": " msg ": %s.\n", this->a.b.vdp_get_error_string (st))
 #define VDPAU_ERROR(msg) \
-    xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: " msg ": %s.\n", this->a.b.vdp_get_error_string (st))
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": " msg ": %s.\n", this->a.b.vdp_get_error_string (st))
 
+static void vdpau_video_surf_delete (vdpau_driver_t *this, vdpau_video_surface_t *s) {
+  if (s->surface != VDP_INVALID_HANDLE) {
+    DO_LOCKDISPLAY (this);
+    this->a.b.vdp_video_surface_destroy (s->surface);
+    DO_UNLOCKDISPLAY (this);
+    xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+      LOG_MODULE ": deleted video surface #%u.\n", (unsigned int)s->surface);
+    s->surface = VDP_INVALID_HANDLE;
+  }
+}
+
+static VdpStatus vdpau_video_surf_new (vdpau_driver_t *this, vdpau_video_surface_t *s) {
+  VdpStatus st;
+
+  DO_LOCKDISPLAY (this);
+  st = this->a.b.vdp_video_surface_create (this->vdp_device, s->chroma, s->width, s->height, &s->surface);
+  DO_UNLOCKDISPLAY (this);
+  if (st != VDP_STATUS_OK) {
+    xprintf (this->xine, XINE_VERBOSITY_LOG,
+      LOG_MODULE ": failed to create %s video surface %u x %u: %s!!\n",
+      s->chroma == VDP_CHROMA_TYPE_422 ? "4:2:2" : "4:2:0",
+      s->width, s->height, this->a.b.vdp_get_error_string (st));
+    return st;
+  }
+
+  s->a_width = 0;
+  s->a_height = 0;
+  st = this->a.b.vdp_video_surface_get_parameters (s->surface, &s->chroma, &s->a_width, &s->a_height);
+  if (st != VDP_STATUS_OK) {
+    s->a_width = s->width;
+    s->a_height = s->height;
+    xprintf (this->xine, XINE_VERBOSITY_LOG,
+      LOG_MODULE ": failed to get video surface #%u parameters!!\n", (unsigned int)s->surface);
+    return VDP_STATUS_OK;
+  }
+
+  if ((s->a_width < s->width) || (s->a_height < s->height)) {
+    xprintf (this->xine, XINE_VERBOSITY_LOG,
+      LOG_MODULE ": video surface #%u size mismatch (%u x %u) != (%u x %u). Segfaults ahead!\n",
+      (unsigned int)s->surface, s->width, s->height, s->a_width, s->a_height);
+  } else if ((s->a_width != s->width) || (s->a_height != s->height)) {
+    xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+      LOG_MODULE ": video surface #%u (%u x %u) aligned to (%u x %u).\n",
+      (unsigned int)s->surface, s->width, s->height, s->a_width, s->a_height);
+  } else {
+    xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+      LOG_MODULE ": video surface #%u (%u x %u).\n",
+      (unsigned int)s->surface, s->width, s->height);
+  }
+
+  return VDP_STATUS_OK;
+}
+
+static void vdpau_output_surf_delete (vdpau_driver_t *this, vdpau_output_surface_t *s) {
+  if (s->surface != VDP_INVALID_HANDLE) {
+    DO_LOCKDISPLAY (this);
+    this->a.b.vdp_output_surface_destroy (s->surface);
+    DO_UNLOCKDISPLAY (this);
+    xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+      LOG_MODULE ": deleted output surface #%u.\n", (unsigned int)s->surface);
+    s->surface = VDP_INVALID_HANDLE;
+  }
+}
+
+static VdpStatus vdpau_output_surf_new (vdpau_driver_t *this, vdpau_output_surface_t *s) {
+  VdpStatus st;
+
+  DO_LOCKDISPLAY (this);
+  st = this->a.b.vdp_output_surface_create (this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, s->width, s->height, &s->surface);
+  DO_UNLOCKDISPLAY (this);
+  if (st != VDP_STATUS_OK) {
+    xprintf (this->xine, XINE_VERBOSITY_LOG,
+    LOG_MODULE ": failed to create output surface %u x %u: %s!!\n",
+      s->width, s->height, this->a.b.vdp_get_error_string (st));
+    return st;
+  }
+  s->size = s->width * s->height;
+  xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+    LOG_MODULE ": output surface #%u (%u x %u).\n",
+      (unsigned int)s->surface, s->width, s->height);
+  return VDP_STATUS_OK;
+}
 
 static VdpStatus vdpau_get_output_surface (vdpau_driver_t *this, uint32_t width, uint32_t height, vdpau_output_surface_t *r)
 {
@@ -489,14 +571,8 @@ static VdpStatus vdpau_get_output_surface (vdpau_driver_t *this, uint32_t width,
   } else
     r->surface = VDP_INVALID_HANDLE;
 
-  if (r->surface != VDP_INVALID_HANDLE && (r->width < width || r->height < height)) {
-    lprintf("destroy output surface %d\n", (int)r->surface);
-    DO_LOCKDISPLAY (this);
-    st = this->a.b.vdp_output_surface_destroy (r->surface);
-    DO_UNLOCKDISPLAY (this);
-    VDPAU_IF_ERROR ("vdpau_get_output_surface: vdp_output_surface_destroy failed");
-    r->surface = VDP_INVALID_HANDLE;
-  }
+  if (r->surface != VDP_INVALID_HANDLE && (r->width < width || r->height < height))
+    vdpau_output_surf_delete (this, r);
 
   if (r->surface == VDP_INVALID_HANDLE) {
     if (this->num_big_output_surfaces_created < this->output_surface_buffer_size) {
@@ -515,14 +591,9 @@ static VdpStatus vdpau_get_output_surface (vdpau_driver_t *this, uint32_t width,
       ++this->num_big_output_surfaces_created;
     }
 
-    DO_LOCKDISPLAY (this);
-    st = this->a.b.vdp_output_surface_create (this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, width, height, &r->surface);
-    DO_UNLOCKDISPLAY (this);
-    VDPAU_IF_ERROR ("vdpau_get_output_surface: vdp_output_surface_create failed");
     r->width = width;
     r->height = height;
-    r->size = width * height;
-    lprintf("create output surface %dx%d -> %d\n", (int)r->width, (int)r->height, (int)r->surface);
+    st = vdpau_output_surf_new (this, r);
   }
 
   return st;
@@ -546,20 +617,13 @@ static void vdpau_free_output_surface (vdpau_driver_t *this, vdpau_output_surfac
       smallest = l;
   }
 
-  VdpOutputSurface surface;
   if (smallest && smallest->size < os->size) {
-    surface = smallest->surface;
+    vdpau_output_surf_delete (this, smallest);
     *smallest = *os;
-  } else
-    surface = os->surface;
-
-  lprintf("destroy output surface %d\n", (int)surface);
-  DO_LOCKDISPLAY (this);
-  VdpStatus st = this->a.b.vdp_output_surface_destroy (surface);
-  DO_UNLOCKDISPLAY (this);
-  VDPAU_IF_ERROR ("vdpau_free_output_surface: vdp_output_surface_destroy failed");
-
-  os->surface = VDP_INVALID_HANDLE;
+    os->surface = VDP_INVALID_HANDLE;
+  } else {
+    vdpau_output_surf_delete (this, os);
+  }
 }
 
 
@@ -1036,11 +1100,7 @@ static void vdpau_frame_dispose (vo_frame_t *vo_img)
   xine_freep_aligned (&frame->vo_frame.base[0]);
   frame->vo_frame.base[1] = NULL;
   frame->vo_frame.base[2] = NULL;
-  if ( frame->vdpau_accel_data.surface != VDP_INVALID_HANDLE ) {
-    DO_LOCKDISPLAY (this);
-    this->a.b.vdp_video_surface_destroy (frame->vdpau_accel_data.surface);
-    DO_UNLOCKDISPLAY (this);
-  }
+  vdpau_video_surf_delete (this, &frame->surf);
   pthread_mutex_destroy (&frame->vo_frame.mutex);
   free (frame);
 }
@@ -1051,7 +1111,7 @@ static vo_frame_t *vdpau_alloc_frame (vo_driver_t *this_gen)
   vdpau_frame_t  *frame;
   vdpau_driver_t *this = (vdpau_driver_t *) this_gen;
 
-  lprintf( "vo_vdpau: vdpau_alloc_frame\n" );
+  lprintf("vdpau_alloc_frame\n" );
 
   frame = (vdpau_frame_t *) calloc(1, sizeof(vdpau_frame_t));
 
@@ -1075,6 +1135,7 @@ static vo_frame_t *vdpau_alloc_frame (vo_driver_t *this_gen)
   frame->vo_frame.dispose    = vdpau_frame_dispose;
   frame->vo_frame.driver     = this_gen;
 
+  frame->surf.surface = VDP_INVALID_HANDLE;
   frame->surface_cleared_nr = 0;
 
   frame->vdpau_accel_data.vo_frame = &frame->vo_frame;
@@ -1109,7 +1170,7 @@ static void vdpau_provide_standard_frame_data (vo_frame_t *frame, xine_current_f
 
   if (frame->format != XINE_IMGFMT_VDPAU) {
     xprintf (this->xine, XINE_VERBOSITY_LOG,
-      "vo_vdpau: vdpau_provide_standard_frame_data: unexpected frame format 0x%08x!\n", frame->format);
+      LOG_MODULE ": vdpau_provide_standard_frame_data: unexpected frame format 0x%08x!\n", frame->format);
     return;
   }
 
@@ -1163,12 +1224,12 @@ static void vdpau_duplicate_frame_data (vo_frame_t *frame_gen, vo_frame_t *origi
 
   if (orig->vo_frame.format != XINE_IMGFMT_VDPAU) {
     xprintf (this->xine, XINE_VERBOSITY_LOG,
-      "vo_vdpau: vdpau_duplicate_frame_data: unexpected frame format 0x%08x!\n", orig->vo_frame.format);
+      LOG_MODULE ": vdpau_duplicate_frame_data: unexpected frame format 0x%08x!\n", orig->vo_frame.format);
     return;
   }
 
   if(orig->vdpau_accel_data.vdp_runtime_nr != frame->vdpau_accel_data.vdp_runtime_nr) {
-    xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: vdpau_duplicate_frame_data: called with invalid frame\n");
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": vdpau_duplicate_frame_data: called with invalid frame\n");
     return;
   }
 
@@ -1181,9 +1242,9 @@ static void vdpau_duplicate_frame_data (vo_frame_t *frame_gen, vo_frame_t *origi
   }
 
   if (!(orig->flags & VO_CHROMA_422)) {
-    int w = (orig->a_width + 15) & ~15;
-    int ysize = w * orig->a_height;
-    int uvsize = (w >> 1) * ((orig->a_height + 1) >> 1);
+    int w = (orig->surf.a_width + 15) & ~15;
+    int ysize = w * orig->surf.a_height;
+    int uvsize = (w >> 1) * ((orig->surf.a_height + 1) >> 1);
     frame->vo_frame.pitches[0] = w;
     frame->vo_frame.pitches[1] = w >> 1;
     frame->vo_frame.pitches[2] = w >> 1;
@@ -1192,8 +1253,8 @@ static void vdpau_duplicate_frame_data (vo_frame_t *frame_gen, vo_frame_t *origi
     frame->vo_frame.base[2] = frame->vo_frame.base[1] + uvsize;
     format = VDP_YCBCR_FORMAT_YV12;
   } else {
-    frame->vo_frame.pitches[0] = ((orig->a_width + 15) & ~15) << 1;
-    frame->vo_frame.base[0] = xine_malloc_aligned (frame->vo_frame.pitches[0] * orig->a_height);
+    frame->vo_frame.pitches[0] = ((orig->surf.a_width + 15) & ~15) << 1;
+    frame->vo_frame.base[0] = xine_malloc_aligned (frame->vo_frame.pitches[0] * orig->surf.a_height);
     format = VDP_YCBCR_FORMAT_YUYV;
   }
 
@@ -1243,8 +1304,8 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       int w = (width + 15) & ~15;
       int ysize = w * height;
       int uvsize = (w >> 1) * ((height + 1) >> 1);
-      frame->a_width = w;
-      frame->a_height = height;
+      frame->surf.a_width = w;
+      frame->surf.a_height = height;
       frame->vo_frame.pitches[0] = w;
       frame->vo_frame.pitches[1] = w >> 1;
       frame->vo_frame.pitches[2] = w >> 1;
@@ -1260,8 +1321,8 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       frame->vo_frame.base[2] = frame->vo_frame.base[1] + uvsize;
     } else if (format == XINE_IMGFMT_YUY2){
       frame->vo_frame.pitches[0] = ((width + 15) & ~15) << 1;
-      frame->a_width = frame->vo_frame.pitches[0] >> 1;
-      frame->a_height = height;
+      frame->surf.a_width = frame->vo_frame.pitches[0] >> 1;
+      frame->surf.a_height = height;
       frame->vo_frame.base[0] = xine_malloc_aligned (frame->vo_frame.pitches[0] * height);
       if (frame->vo_frame.base[0]) {
         const union {uint8_t bytes[4]; uint32_t word;} black = {{0, 128, 0, 128}};
@@ -1277,7 +1338,7 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
     }
 
     if (frame->vdpau_accel_data.vdp_runtime_nr != this->vdp_runtime_nr) {
-      frame->vdpau_accel_data.surface = VDP_INVALID_HANDLE;
+      frame->surf.surface = frame->vdpau_accel_data.surface = VDP_INVALID_HANDLE;
       frame->vdpau_accel_data.vdp_runtime_nr = this->vdp_runtime_nr;
       frame->vdpau_accel_data.vdp_device = this->vdp_device;
       frame->vo_frame.proc_duplicate_frame_data = NULL;
@@ -1288,10 +1349,8 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       if ((frame->width ^ width) | (frame->height ^ height)
         | ((frame->flags ^ flags) & VO_CHROMA_422)
         | (format ^ XINE_IMGFMT_VDPAU)) {
-        lprintf("vo_vdpau: update_frame - destroy surface\n");
-        DO_LOCKDISPLAY (this);
-        this->a.b.vdp_video_surface_destroy( frame->vdpau_accel_data.surface );
-        DO_UNLOCKDISPLAY (this);
+        lprintf(LOG_MODULE ": update_frame - destroy surface\n");
+        vdpau_video_surf_delete (this, &frame->surf);
         frame->vdpau_accel_data.surface = VDP_INVALID_HANDLE;
         --this->allocated_surfaces;
         frame->vo_frame.proc_duplicate_frame_data = NULL;
@@ -1300,44 +1359,19 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
     }
 
     if ((format == XINE_IMGFMT_VDPAU) && (frame->vdpau_accel_data.surface == VDP_INVALID_HANDLE)) {
-      VdpChromaType chroma = (flags & VO_CHROMA_422) ? VDP_CHROMA_TYPE_422 : VDP_CHROMA_TYPE_420;
       VdpStatus st;
 
-      frame->a_width = width;
-      frame->a_height = height;
-      DO_LOCKDISPLAY (this);
-      st = this->a.b.vdp_video_surface_create (this->vdp_device, chroma, width, height, &frame->vdpau_accel_data.surface);
-      DO_UNLOCKDISPLAY (this);
-      VDPAU_IF_ERROR ("failed to create surface !!");
-      else {
+      frame->surf.chroma = (flags & VO_CHROMA_422) ? VDP_CHROMA_TYPE_422 : VDP_CHROMA_TYPE_420;
+      frame->surf.width = width;
+      frame->surf.height = height;
+      st = vdpau_video_surf_new (this, &frame->surf);
+      if (st == VDP_STATUS_OK) {
         clear = 1;
-        frame->vdpau_accel_data.chroma = chroma;
+        frame->vdpau_accel_data.surface = frame->surf.surface;
+        frame->vdpau_accel_data.chroma = frame->surf.chroma;
         ++this->allocated_surfaces;
         frame->vo_frame.proc_duplicate_frame_data = vdpau_duplicate_frame_data;
         frame->vo_frame.proc_provide_standard_frame_data = vdpau_provide_standard_frame_data;
-
-        /* check whether allocated surface matches constraints */
-        {
-          VdpChromaType ct = (VdpChromaType)-1;
-          uint32_t w = 0;
-          uint32_t h = 0;
-
-          st = this->a.b.vdp_video_surface_get_parameters (frame->vdpau_accel_data.surface, &ct, &w, &h);
-          VDPAU_IF_ERROR ("failed to get surface parameters !!");
-          else {
-            frame->a_width = w;
-            frame->a_height = h;
-            if ((w < width) || (h < height)) {
-              xprintf (this->xine, XINE_VERBOSITY_LOG,
-                "vo_vdpau: video surface size mismatch (%u x %u) != (%u x %u). Segfaults ahead!\n",
-                width, height, w, h);
-            } else if ((w != width) || (h != height)) {
-              xprintf (this->xine, XINE_VERBOSITY_DEBUG,
-                "vo_vdpau: video surface (%u x %u) aligned to (%u x %u).\n",
-                width, height, w, h);
-            }
-          }
-        }
       }
     }
 
@@ -1353,14 +1387,14 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
     static const uint32_t pitches[] = { 0, 0, 0 };
     lprintf( "clear surface: %d\n", frame->vdpau_accel_data.surface );
     if ( frame->vdpau_accel_data.chroma == VDP_CHROMA_TYPE_422 ) {
-      uint8_t *cb = malloc (frame->a_width * 2);
+      uint8_t *cb = malloc (frame->surf.a_width * 2);
       if (cb) {
         VdpStatus st;
         const void * const data[] = { cb };
         const union {uint8_t bytes[4]; uint32_t word;} black = {{0, 128, 0, 128}};
         uint32_t *q = (uint32_t *)cb;
         int i;
-        for (i = frame->a_width * 2 / 4; i > 0; i--)
+        for (i = frame->surf.a_width * 2 / 4; i > 0; i--)
           *q++ = black.word;
         DO_LOCKDISPLAY (this);
         st = this->a.b.vdp_video_surface_putbits_ycbcr (frame->vdpau_accel_data.surface, VDP_YCBCR_FORMAT_YUYV, data, pitches);
@@ -1370,12 +1404,12 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       }
     }
     else {
-      uint8_t *cb = malloc ((frame->a_width * 3 + 1) / 2);
+      uint8_t *cb = malloc ((frame->surf.a_width * 3 + 1) / 2);
       if (cb) {
         VdpStatus st;
-        const void * const data[] = { cb, cb + frame->a_width, cb + frame->a_width };
-        memset (cb, 0, frame->a_width);
-        memset (cb + frame->a_width, 128, (frame->a_width + 1) >> 1);
+        const void * const data[] = { cb, cb + frame->surf.a_width, cb + frame->surf.a_width };
+        memset (cb, 0, frame->surf.a_width);
+        memset (cb + frame->surf.a_width, 128, (frame->surf.a_width + 1) >> 1);
         DO_LOCKDISPLAY (this);
         st = this->a.b.vdp_video_surface_putbits_ycbcr (frame->vdpau_accel_data.surface, VDP_YCBCR_FORMAT_YV12, data, pitches);
         DO_UNLOCKDISPLAY (this);
@@ -1464,29 +1498,29 @@ static void vdpau_set_deinterlace (vdpau_driver_t *this)
     switch ( this->deinterlacers_method[deinterlace_method] ) {
       case DEINT_BOB:
         feature_enables[0] = feature_enables[1] = 0;
-        lprintf("vo_vdpau: deinterlace: bob\n" );
+        lprintf(LOG_MODULE ": deinterlace: bob\n" );
         break;
       case DEINT_HALF_TEMPORAL:
         feature_enables[0] = 1; feature_enables[1] = 0;
-        lprintf("vo_vdpau: deinterlace: half_temporal\n" );
+        lprintf(LOG_MODULE ": deinterlace: half_temporal\n" );
         break;
       case DEINT_TEMPORAL:
         feature_enables[0] = 1; feature_enables[1] = 0;
-        lprintf("vo_vdpau: deinterlace: temporal\n" );
+        lprintf(LOG_MODULE ": deinterlace: temporal\n" );
         break;
       case DEINT_HALF_TEMPORAL_SPATIAL:
         feature_enables[0] = feature_enables[1] = 1;
-        lprintf("vo_vdpau: deinterlace: half_temporal_spatial\n" );
+        lprintf(LOG_MODULE ": deinterlace: half_temporal_spatial\n" );
         break;
       case DEINT_TEMPORAL_SPATIAL:
         feature_enables[0] = feature_enables[1] = 1;
-        lprintf("vo_vdpau: deinterlace: temporal_spatial\n" );
+        lprintf(LOG_MODULE ": deinterlace: temporal_spatial\n" );
         break;
     }
   }
   else {
     feature_enables[0] = feature_enables[1] = 0;
-    lprintf("vo_vdpau: deinterlace: none\n" );
+    lprintf(LOG_MODULE ": deinterlace: none\n" );
   }
 
   this->a.b.vdp_video_mixer_set_feature_enables( this->video_mixer, features_count, features, feature_enables );
@@ -1507,7 +1541,7 @@ static void vdpau_set_inverse_telecine (vdpau_driver_t *this)
 
   this->a.b.vdp_video_mixer_set_feature_enables( this->video_mixer, 1, features, feature_enables );
   this->a.b.vdp_video_mixer_get_feature_enables( this->video_mixer, 1, features, feature_enables );
-  lprintf("vo_vdpau: enabled features: inverse_telecine=%d\n", feature_enables[0] );
+  lprintf(LOG_MODULE ": enabled features: inverse_telecine=%d\n", feature_enables[0] );
 }
 
 
@@ -1516,7 +1550,7 @@ static void vdpau_update_deinterlace_method_sd( void *this_gen, xine_cfg_entry_t
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
 
   this->deinterlace_method_sd = entry->num_value;
-  lprintf("vo_vdpau: deinterlace_method_sd=%d\n", this->deinterlace_method_sd );
+  lprintf(LOG_MODULE ": deinterlace_method_sd=%d\n", this->deinterlace_method_sd );
   vdpau_set_deinterlace (this);
 }
 
@@ -1526,7 +1560,7 @@ static void vdpau_update_deinterlace_method_hd( void *this_gen, xine_cfg_entry_t
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
 
   this->deinterlace_method_hd = entry->num_value;
-  lprintf("vo_vdpau: deinterlace_method_hd=%d\n", this->deinterlace_method_hd );
+  lprintf(LOG_MODULE ": deinterlace_method_hd=%d\n", this->deinterlace_method_hd );
   vdpau_set_deinterlace (this);
 }
 
@@ -1549,7 +1583,7 @@ static void vdpau_set_scaling_level (vdpau_driver_t *this)
     this->a.b.vdp_video_mixer_set_feature_enables( this->video_mixer, 1, features, feature_enables );
   }
 
-  lprintf("vo_vdpau: set_scaling_level=%d\n", this->scaling_level_current );
+  lprintf(LOG_MODULE ": set_scaling_level=%d\n", this->scaling_level_current );
 #else
   (void)this;
 #endif
@@ -1561,7 +1595,7 @@ static void vdpau_update_scaling_level( void *this_gen, xine_cfg_entry_t *entry 
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
 
   this->scaling_level_current = entry->num_value;
-  lprintf("vo_vdpau: scaling_quality=%d\n", this->scaling_level_current );
+  lprintf(LOG_MODULE ": scaling_quality=%d\n", this->scaling_level_current );
   vdpau_set_scaling_level (this);
 }
 
@@ -1571,7 +1605,7 @@ static void vdpau_update_enable_inverse_telecine( void *this_gen, xine_cfg_entry
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
 
   this->enable_inverse_telecine = entry->num_value;
-  lprintf("vo_vdpau: enable inverse_telecine=%d\n", this->enable_inverse_telecine );
+  lprintf(LOG_MODULE ": enable inverse_telecine=%d\n", this->enable_inverse_telecine );
   vdpau_set_inverse_telecine (this);
 }
 
@@ -1581,7 +1615,7 @@ static void vdpau_honor_progressive_flag( void *this_gen, xine_cfg_entry_t *entr
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
 
   this->honor_progressive = entry->num_value;
-  lprintf("vo_vdpau: honor_progressive=%d\n", this->honor_progressive );
+  lprintf(LOG_MODULE ": honor_progressive=%d\n", this->honor_progressive );
 }
 
 
@@ -1594,14 +1628,14 @@ static void vdpau_update_noise (vdpau_driver_t *this) {
     VdpVideoMixerFeature features[] = { VDP_VIDEO_MIXER_FEATURE_NOISE_REDUCTION };
     VdpBool feature_enables[] = { 0 };
     this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer, 1, features, feature_enables);
-    lprintf("vo_vdpau: disable noise reduction.\n" );
+    lprintf(LOG_MODULE ": disable noise reduction.\n" );
     return;
   }
   else {
     VdpVideoMixerFeature features[] = { VDP_VIDEO_MIXER_FEATURE_NOISE_REDUCTION };
     VdpBool feature_enables[] = { 1 };
     this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer, 1, features, feature_enables);
-    lprintf("vo_vdpau: enable noise reduction.\n" );
+    lprintf(LOG_MODULE ": enable noise reduction.\n" );
   }
 
   const VdpVideoMixerAttribute attributes [] = { VDP_VIDEO_MIXER_ATTRIBUTE_NOISE_REDUCTION_LEVEL };
@@ -1620,14 +1654,14 @@ static void vdpau_update_sharpness (vdpau_driver_t *this) {
     VdpVideoMixerFeature features[] = { VDP_VIDEO_MIXER_FEATURE_SHARPNESS  };
     VdpBool feature_enables[] = { 0 };
     this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer, 1, features, feature_enables);
-    lprintf("vo_vdpau: disable sharpness.\n" );
+    lprintf(LOG_MODULE ": disable sharpness.\n" );
     return;
   }
   else {
     VdpVideoMixerFeature features[] = { VDP_VIDEO_MIXER_FEATURE_SHARPNESS  };
     VdpBool feature_enables[] = { 1 };
     this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer, 1, features, feature_enables);
-    lprintf("vo_vdpau: enable sharpness.\n" );
+    lprintf(LOG_MODULE ": enable sharpness.\n" );
   }
 
   const VdpVideoMixerAttribute attributes [] = { VDP_VIDEO_MIXER_ATTRIBUTE_SHARPNESS_LEVEL };
@@ -1642,7 +1676,7 @@ static void vdpau_update_sd_only_properties( void *this_gen, xine_cfg_entry_t *e
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
 
   this->sd_only_properties = entry->num_value;
-  lprintf( "vo_vdpau: enable sd only noise=%d, sd only sharpness %d\n", ((this->sd_only_properties & 1) != 0), (this->sd_only_properties >= 2) );
+  lprintf( LOG_MODULE ": enable sd only noise=%d, sd only sharpness %d\n", ((this->sd_only_properties & 1) != 0), (this->sd_only_properties >= 2) );
   vdpau_update_noise(this);
   vdpau_update_sharpness(this);
 }
@@ -1674,7 +1708,7 @@ static void vdpau_update_csc_matrix (vdpau_driver_t *this, vdpau_frame_t *frame)
     st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer, 1, attributes, attribute_values);
     VDPAU_IF_ERROR ("can't set csc matrix !!");
 
-    xprintf (this->xine, XINE_VERBOSITY_LOG,"video_out_vdpau: b %d c %d s %d h %d [%s]\n",
+    xprintf (this->xine, XINE_VERBOSITY_LOG,LOG_MODULE ": b %d c %d s %d h %d [%s]\n",
       this->brightness, this->contrast, this->saturation, this->hue, cm_names[color_matrix]);
   }
 }
@@ -1690,7 +1724,7 @@ static void vdpau_update_skip_chroma (vdpau_driver_t *this) {
   if ( st != VDP_STATUS_OK )
     VDPAU_ERROR ("can't set skip_chroma !!");
   else
-    lprintf ("vo_vdpau: skip_chroma = %d\n", this->skip_chroma);
+    lprintf (LOG_MODULE ": skip_chroma = %d\n", this->skip_chroma);
 }
 
 
@@ -1713,7 +1747,7 @@ static void vdpau_update_background (vdpau_driver_t *this) {
   if ( st != VDP_STATUS_OK )
     VDPAU_ERROR ("can't set background_color !!");
   else
-    lprintf ("vo_vdpau: background_color = %d\n", this->background);
+    lprintf (LOG_MODULE ": background_color = %d\n", this->background);
 }
 
 
@@ -1738,22 +1772,15 @@ static void vdpau_shift_queue (vdpau_driver_t *this)
 
 static void vdpau_check_output_size (vdpau_driver_t *this)
 {
-  if  ((this->sc.gui_width > (int)this->output_surface_width[this->current_output_surface])
-    || (this->sc.gui_height > (int)this->output_surface_height[this->current_output_surface])) {
+  vdpau_output_surface_t *s = &this->output_surfaces[this->current_output_surface];
+
+  if  ((this->sc.gui_width > (int)s->width) || (this->sc.gui_height > (int)s->height)) {
     /* recreate output surface to match window size */
-    lprintf( "vo_vdpau: output_surface size update\n" );
-    this->output_surface_width[this->current_output_surface] = this->sc.gui_width;
-    this->output_surface_height[this->current_output_surface] = this->sc.gui_height;
-
-    DO_LOCKDISPLAY (this);
-    VdpStatus st = this->a.b.vdp_output_surface_destroy( this->output_surface[this->current_output_surface] );
-    DO_UNLOCKDISPLAY (this);
-    VDPAU_IF_ERROR ("Can't destroy output surface");
-
-    DO_LOCKDISPLAY (this);
-    st = this->a.b.vdp_output_surface_create( this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, this->output_surface_width[this->current_output_surface], this->output_surface_height[this->current_output_surface], &this->output_surface[this->current_output_surface] );
-    DO_UNLOCKDISPLAY (this);
-    VDPAU_IF_ERROR ("Can't create output surface");
+    lprintf( LOG_MODULE ": output_surface size update\n" );
+    vdpau_output_surf_delete (this, s);
+    s->width = this->sc.gui_width;
+    s->height = this->sc.gui_height;
+    vdpau_output_surf_new (this, s);
   }
 }
 
@@ -1764,18 +1791,17 @@ static void vdpau_grab_current_output_surface (vdpau_driver_t *this, int64_t vpt
 
   vdpau_grab_video_frame_t *frame = this->pending_grab_request;
   if (frame) {
+    vdpau_output_surface_t *s = &this->output_surfaces[this->current_output_surface];
+    int width = this->sc.gui_width;
+    int height = this->sc.gui_height;
     VdpStatus st;
 
     this->pending_grab_request = NULL;
     frame->grab_frame.vpts = -1;
 
-    VdpOutputSurface grab_surface = this->output_surface[this->current_output_surface];
-    int width = this->sc.gui_width;
-    int height = this->sc.gui_height;
-
     /* take cropping parameters into account */
-    width = width - frame->grab_frame.crop_left - frame->grab_frame.crop_right;
-    height = height - frame->grab_frame.crop_top - frame->grab_frame.crop_bottom;
+    width -= frame->grab_frame.crop_left - frame->grab_frame.crop_right;
+    height -= frame->grab_frame.crop_top - frame->grab_frame.crop_bottom;
     if (width < 1)
       width = 1;
     if (height < 1)
@@ -1815,29 +1841,38 @@ static void vdpau_grab_current_output_surface (vdpau_driver_t *this, int64_t vpt
       }
     }
 
-    uint32_t pitches = frame->width * sizeof(uint32_t);
-    void * const prgba = frame->rgba;
-    VdpRect src_rect = { frame->grab_frame.crop_left, frame->grab_frame.crop_top, width+frame->grab_frame.crop_left, height+frame->grab_frame.crop_top };
-    if (frame->width != width || frame->height != height) {
-      st = vdpau_get_output_surface(this, frame->width, frame->height, &frame->render_surface);
-      if (st == VDP_STATUS_OK) {
-        lprintf("grab got render output surface %dx%d -> %d\n", frame->width, frame->height, (int)frame->render_surface.surface);
+    {
+      uint32_t pitches = frame->width * sizeof(uint32_t);
+      void * const prgba = frame->rgba;
+      VdpRect src_rect = {
+        frame->grab_frame.crop_left,
+        frame->grab_frame.crop_top,
+        width + frame->grab_frame.crop_left,
+        height + frame->grab_frame.crop_top
+      };
 
+      if (frame->width != width || frame->height != height) {
         VdpRect dst_rect = { 0, 0, frame->width, frame->height };
-        st = this->a.b.vdp_output_surface_render_output_surface(frame->render_surface.surface, &dst_rect, grab_surface, &src_rect, NULL, NULL, VDP_OUTPUT_SURFACE_RENDER_ROTATE_0);
+
+        st = vdpau_get_output_surface (this, frame->width, frame->height, &frame->render_surface);
         if (st == VDP_STATUS_OK) {
-          st = this->a.b.vdp_output_surface_get_bits(frame->render_surface.surface, &dst_rect, &prgba, &pitches);
-          VDPAU_IF_ERROR ("Can't get output surface bits for raw frame grabbing");
-        } else
-          VDPAU_ERROR ("Can't render output surface for raw frame grabbing");
+          lprintf("grab got render output surface %dx%d -> %d\n", frame->width, frame->height, (int)frame->render_surface.surface);
 
-        vdpau_free_output_surface(this, &frame->render_surface);
+          st = this->a.b.vdp_output_surface_render_output_surface (frame->render_surface.surface,
+            &dst_rect, s->surface, &src_rect, NULL, NULL, VDP_OUTPUT_SURFACE_RENDER_ROTATE_0);
+          if (st == VDP_STATUS_OK) {
+            st = this->a.b.vdp_output_surface_get_bits (frame->render_surface.surface, &dst_rect, &prgba, &pitches);
+            VDPAU_IF_ERROR ("Can't get output surface bits for raw frame grabbing");
+          } else
+            VDPAU_ERROR ("Can't render output surface for raw frame grabbing");
+
+          vdpau_free_output_surface (this, &frame->render_surface);
+        }
+      } else {
+        st = this->a.b.vdp_output_surface_get_bits (s->surface, &src_rect, &prgba, &pitches);
+        VDPAU_IF_ERROR ("Can't get output surface bits for raw frame grabbing");
       }
-    } else {
-      st = this->a.b.vdp_output_surface_get_bits(grab_surface, &src_rect, &prgba, &pitches);
-      VDPAU_IF_ERROR ("Can't get output surface bits for raw frame grabbing");
     }
-
     if (st == VDP_STATUS_OK)
       frame->grab_frame.vpts = vpts;
 
@@ -1903,7 +1938,7 @@ static void vdp_preemption_callback(VdpDevice device, void *context)
 {
   vdpau_driver_t *this = (vdpau_driver_t *)context;
   this->reinit_needed = 1;
-  xprintf (this->xine, XINE_VERBOSITY_DEBUG, "vo_vdpau: VDPAU preemption callback\n");
+  xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": VDPAU preemption callback\n");
   (void)device;
 }
 
@@ -1912,7 +1947,7 @@ static void vdpau_reinit (vdpau_driver_t *this)
 {
   int i;
 
-  xprintf (this->xine, XINE_VERBOSITY_DEBUG, "vo_vdpau: VDPAU was pre-empted. Reinit.\n");
+  xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": VDPAU was pre-empted. Reinit.\n");
 
   DO_LOCKDISPLAY (this);
   vdpau_release_back_frames (this);
@@ -1921,16 +1956,16 @@ static void vdpau_reinit (vdpau_driver_t *this)
   if (st != VDP_STATUS_OK) {
     if (st == VDP_STATUS_NO_IMPLEMENTATION)
       xprintf (this->xine, XINE_VERBOSITY_LOG,
-        "vo_vdpau: Can't create vdp device: No vdpau implementation.\n");
+        LOG_MODULE ": Can't create vdp device: No vdpau implementation.\n");
     else
       xprintf (this->xine, XINE_VERBOSITY_LOG,
-        "vo_vdpau: Can't create vdp device: unsupported GPU?\n");
+        LOG_MODULE ": Can't create vdp device: unsupported GPU?\n");
     DO_UNLOCKDISPLAY (this);
     return;
   }
 #define VDPAU_BAIL_REINIT(msg) \
   if (st != VDP_STATUS_OK) { \
-    xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: %s: %s.\n", msg, this->a.b.vdp_get_error_string (st)); \
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": %s: %s.\n", msg, this->a.b.vdp_get_error_string (st)); \
     DO_UNLOCKDISPLAY (this); \
   }
   st = this->a.b.vdp_queue_target_create_x11 (this->vdp_device, this->drawable, &this->vdp_queue_target);
@@ -1940,26 +1975,27 @@ static void vdpau_reinit (vdpau_driver_t *this)
   VDPAU_BAIL_REINIT ("Can't create presentation queue !!");
   this->a.b.vdp_queue_set_background_color (this->vdp_queue, &this->back_color);
 
-  VdpChromaType chroma = VDP_CHROMA_TYPE_420;
-  st = this->a.b.vdp_video_surface_create (this->vdp_device, chroma, this->soft_surface_width, this->soft_surface_height, &this->soft_surface );
+  this->soft_surface.chroma = VDP_CHROMA_TYPE_420;
+  st = vdpau_video_surf_new (this, &this->soft_surface);
   VDPAU_BAIL_REINIT ("Can't create video surface !!");
 
   vdpau_update_display_dimension(this);
   this->current_output_surface = 0;
   this->init_queue = 0;
   this->queue_length = this->queue_user_length;
-  for ( i=0; i<this->queue_length; ++i ) {
-    this->output_surface_width[i] = this->display_width;
-    this->output_surface_height[i] = this->display_height;
-    st = this->a.b.vdp_output_surface_create (this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, this->output_surface_width[i], this->output_surface_height[i], &this->output_surface[i] );
+  for (i = 0; i < this->queue_length; ++i) {
+    vdpau_output_surface_t *s = this->output_surfaces + i;
+    s->width = this->display_width;
+    s->height = this->display_height;
+    st = vdpau_output_surf_new (this, s);
     if (st != VDP_STATUS_OK)
       break;
   }
   if (i < this->queue_length) {
     int j;
     for (j = i; j >= 0; j--)
-      this->a.b.vdp_output_surface_destroy (this->output_surface[j]);
-    this->a.b.vdp_video_surface_destroy (this->soft_surface);
+      vdpau_output_surf_delete (this, this->output_surfaces + j);
+    vdpau_video_surf_delete (this, &this->soft_surface);
     this->queue_length = i;
     VDPAU_BAIL_REINIT ("Can't create output surface !!");
   }
@@ -1975,13 +2011,13 @@ static void vdpau_reinit (vdpau_driver_t *this)
   this->num_ovls = 0;
   this->ovl_changed = 1;
 
-  this->video_mixer_chroma = chroma;
+  this->video_mixer_chroma = this->soft_surface.chroma;
   st = vdpau_new_video_mixer (this);
   if (st != VDP_STATUS_OK) {
     int j;
     for (j = this->queue_length; j >= 0; j--)
-      this->a.b.vdp_output_surface_destroy (this->output_surface[j]);
-    this->a.b.vdp_video_surface_destroy (this->soft_surface);
+      vdpau_output_surf_delete (this, this->output_surfaces + j);
+    vdpau_video_surf_delete (this, &this->soft_surface);
     this->queue_length = 0;
     VDPAU_BAIL_REINIT ("Can't create video mixer !!");
   }
@@ -2001,7 +2037,7 @@ static void vdpau_reinit (vdpau_driver_t *this)
   this->vdp_runtime_nr++;
   this->reinit_needed = 0;
   DO_UNLOCKDISPLAY (this);
-  xprintf (this->xine, XINE_VERBOSITY_DEBUG, "vo_vdpau: Reinit done.\n");
+  xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": Reinit done.\n");
 }
 
 
@@ -2015,16 +2051,16 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   uint32_t mix_w = this->video_mixer_width;
   uint32_t mix_h = this->video_mixer_height;
   VdpTime stream_speed;
+  int redraw_needed;
 
-  if ( (frame->width != this->sc.delivered_width) ||
-                  (frame->height != this->sc.delivered_height) ||
-                  (frame->ratio != this->sc.delivered_ratio) ||
-                  (frame->vo_frame.crop_left != this->sc.crop_left) ||
-                  (frame->vo_frame.crop_right != this->sc.crop_right) ||
-                  (frame->vo_frame.crop_top != this->sc.crop_top) ||
-                  (frame->vo_frame.crop_bottom != this->sc.crop_bottom) ) {
-    this->sc.force_redraw = 1;    /* trigger re-calc of output size */
-  }
+  this->sc.force_redraw |=
+    (((frame->width                ^ this->sc.delivered_width)
+    | (frame->height               ^ this->sc.delivered_height)
+    | (frame->vo_frame.crop_left   ^ this->sc.crop_left)
+    | (frame->vo_frame.crop_right  ^ this->sc.crop_right)
+    | (frame->vo_frame.crop_top    ^ this->sc.crop_top)
+    | (frame->vo_frame.crop_bottom ^ this->sc.crop_bottom))
+    || (frame->ratio != this->sc.delivered_ratio)) ? 1 : 0;
 
   this->sc.delivered_height = frame->height;
   this->sc.delivered_width  = frame->width;
@@ -2034,7 +2070,7 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   this->sc.crop_top         = frame->vo_frame.crop_top;
   this->sc.crop_bottom      = frame->vo_frame.crop_bottom;
 
-  int redraw_needed = vdpau_redraw_needed( this_gen );
+  redraw_needed = vdpau_redraw_needed( this_gen );
 
   pthread_mutex_lock(&this->drawable_lock); /* protect drawble from being changed */
 
@@ -2043,40 +2079,36 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
 
   if ( (frame->format == XINE_IMGFMT_YV12) || (frame->format == XINE_IMGFMT_YUY2) ) {
     chroma = ( frame->format==XINE_IMGFMT_YV12 )? VDP_CHROMA_TYPE_420 : VDP_CHROMA_TYPE_422;
-    if  ((frame->width != (int)this->soft_surface_width)
-      || (frame->height != (int)this->soft_surface_height)
+    if  ((frame->width != (int)this->soft_surface.width)
+      || (frame->height != (int)this->soft_surface.height)
       || (frame->format != this->soft_surface_format)) {
-      lprintf( "vo_vdpau: soft_surface size update\n" );
+      lprintf( LOG_MODULE ": soft_surface size update\n" );
       /* recreate surface to match frame changes */
-      this->soft_surface_width = frame->width;
-      this->soft_surface_height = frame->height;
+      this->soft_surface.chroma = chroma;
+      this->soft_surface.width = frame->width;
+      this->soft_surface.height = frame->height;
       this->soft_surface_format = frame->format;
-      DO_LOCKDISPLAY (this);
-      this->a.b.vdp_video_surface_destroy( this->soft_surface );
-      DO_UNLOCKDISPLAY (this);
-      this->soft_surface = VDP_INVALID_HANDLE;
-      DO_LOCKDISPLAY (this);
-      this->a.b.vdp_video_surface_create( this->vdp_device, chroma, this->soft_surface_width, this->soft_surface_height, &this->soft_surface );
-      DO_UNLOCKDISPLAY (this);
+      vdpau_video_surf_delete (this, &this->soft_surface);
+      vdpau_video_surf_new (this, &this->soft_surface);
     }
     /* FIXME: have to swap U and V planes to get correct colors !! */
     uint32_t pitches[] = { frame->vo_frame.pitches[0], frame->vo_frame.pitches[2], frame->vo_frame.pitches[1] };
     const void* const data[] = { frame->vo_frame.base[0], frame->vo_frame.base[2], frame->vo_frame.base[1] };
     if ( frame->format==XINE_IMGFMT_YV12 ) {
       DO_LOCKDISPLAY (this);
-      st = this->a.b.vdp_video_surface_putbits_ycbcr( this->soft_surface, VDP_YCBCR_FORMAT_YV12, data, pitches );
+      st = this->a.b.vdp_video_surface_putbits_ycbcr (this->soft_surface.surface, VDP_YCBCR_FORMAT_YV12, data, pitches);
       DO_UNLOCKDISPLAY (this);
       VDPAU_IF_ERROR ("vdp_video_surface_putbits_ycbcr YV12 error");
     }
     else {
       DO_LOCKDISPLAY (this);
-      st = this->a.b.vdp_video_surface_putbits_ycbcr( this->soft_surface, VDP_YCBCR_FORMAT_YUYV, data, pitches );
+      st = this->a.b.vdp_video_surface_putbits_ycbcr (this->soft_surface.surface, VDP_YCBCR_FORMAT_YUYV, data, pitches);
       DO_UNLOCKDISPLAY (this);
       VDPAU_IF_ERROR ("vdp_video_surface_putbits_ycbcr YUY2 error");
     }
-    surface = this->soft_surface;
-    mix_w = this->soft_surface_width;
-    mix_h = this->soft_surface_height;
+    surface = this->soft_surface.surface;
+    mix_w = this->soft_surface.width;
+    mix_h = this->soft_surface.height;
   }
   else if (frame->format == XINE_IMGFMT_VDPAU) {
     surface = frame->vdpau_accel_data.surface;
@@ -2086,7 +2118,7 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   }
   else {
     /* unknown format */
-    xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: got an unknown image -------------\n");
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": got an unknown image -------------\n");
     frame->vo_frame.free( &frame->vo_frame );
     pthread_mutex_unlock(&this->drawable_lock); /* allow changing drawable again */
     return;
@@ -2094,7 +2126,7 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
 
   if ( (mix_w != this->video_mixer_width) || (mix_h != this->video_mixer_height) || (chroma != this->video_mixer_chroma)) {
     vdpau_release_back_frames (this); /* empty past frames array */
-    lprintf("vo_vdpau: recreate mixer to match frames: width=%d, height=%d, chroma=%d\n", mix_w, mix_h, chroma);
+    lprintf(LOG_MODULE ": recreate mixer to match frames: width=%d, height=%d, chroma=%d\n", mix_w, mix_h, chroma);
 
     this->a.b.vdp_video_mixer_destroy( this->video_mixer );
     this->video_mixer = VDP_INVALID_HANDLE;
@@ -2162,10 +2194,11 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   else
     non_progressive = (this->honor_progressive && !frame->vo_frame.progressive_frame) || !this->honor_progressive;
 
+  vdpau_output_surface_t *s = this->output_surfaces + this->current_output_surface;
   VdpTime last_time;
 
   if ( this->init_queue>1 )
-    this->a.b.vdp_queue_block( this->vdp_queue, this->output_surface[this->current_output_surface], &last_time );
+    this->a.b.vdp_queue_block (this->vdp_queue, s->surface, &last_time);
 
   DO_LOCKDISPLAY (this);
 
@@ -2181,14 +2214,15 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
     future[0] = surface;
     picture_structure = ( frame->vo_frame.top_field_first ) ? VDP_VIDEO_MIXER_PICTURE_STRUCTURE_TOP_FIELD : VDP_VIDEO_MIXER_PICTURE_STRUCTURE_BOTTOM_FIELD;
 
-    st = this->a.b.vdp_video_mixer_render( this->video_mixer, VDP_INVALID_HANDLE, 0, picture_structure,
-                               2, past, surface, 1, future, &vid_source, this->output_surface[this->current_output_surface], &out_dest, vid_dest, layer_count, layer );
+    st = this->a.b.vdp_video_mixer_render (this->video_mixer, VDP_INVALID_HANDLE,
+      0, picture_structure, 2, past, surface, 1, future, &vid_source, s->surface, &out_dest, vid_dest, layer_count, layer);
     VDPAU_IF_ERROR ("vdp_video_mixer_render error");
 
     vdpau_grab_current_output_surface( this, frame->vo_frame.vpts );
     this->a.b.vdp_queue_get_time( this->vdp_queue, &current_time );
-    this->a.b.vdp_queue_display( this->vdp_queue, this->output_surface[this->current_output_surface], this->sc.gui_width, this->sc.gui_height, 0 ); /* display _now_ */
+    this->a.b.vdp_queue_display (this->vdp_queue, s->surface, this->sc.gui_width, this->sc.gui_height, 0); /* display _now_ */
     vdpau_shift_queue (this);
+    s = this->output_surfaces + this->current_output_surface;
 
     int dm;
     if ( this->video_mixer_width < 800 )
@@ -2199,7 +2233,7 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
     if ( (dm != DEINT_HALF_TEMPORAL) && (dm != DEINT_HALF_TEMPORAL_SPATIAL) && frame->vo_frame.future_frame ) {  /* process second field */
       if ( this->init_queue >= this->queue_length ) {
         DO_UNLOCKDISPLAY (this);
-        this->a.b.vdp_queue_block( this->vdp_queue, this->output_surface[this->current_output_surface], &last_time );
+        this->a.b.vdp_queue_block (this->vdp_queue, s->surface, &last_time);
         DO_LOCKDISPLAY (this);
       }
 
@@ -2212,27 +2246,28 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
       else
         future[0] = VDP_INVALID_HANDLE;
 
-      st = this->a.b.vdp_video_mixer_render( this->video_mixer, VDP_INVALID_HANDLE, 0, picture_structure,
-                               2, past, surface, 1, future, &vid_source, this->output_surface[this->current_output_surface], &out_dest, vid_dest, layer_count, layer );
+      st = this->a.b.vdp_video_mixer_render (this->video_mixer, VDP_INVALID_HANDLE,
+        0, picture_structure, 2, past, surface, 1, future, &vid_source, s->surface, &out_dest, vid_dest, layer_count, layer);
       VDPAU_IF_ERROR ("vdp_video_mixer_render error");
 
       if ( stream_speed > 0 )
         current_time += frame->vo_frame.duration * 1000000ull * XINE_FINE_SPEED_NORMAL / (180 * stream_speed);
 
-      this->a.b.vdp_queue_display( this->vdp_queue, this->output_surface[this->current_output_surface], this->sc.gui_width, this->sc.gui_height, current_time );
+      this->a.b.vdp_queue_display (this->vdp_queue, s->surface, this->sc.gui_width, this->sc.gui_height, current_time);
       vdpau_shift_queue (this);
     }
   }
   else {
     if ( frame->vo_frame.flags & VO_STILL_IMAGE )
-      lprintf( "vo_vdpau: VO_STILL_IMAGE\n");
-    st = this->a.b.vdp_video_mixer_render( this->video_mixer, VDP_INVALID_HANDLE, 0, VDP_VIDEO_MIXER_PICTURE_STRUCTURE_FRAME,
-                               0, 0, surface, 0, 0, &vid_source, this->output_surface[this->current_output_surface], &out_dest, vid_dest, layer_count, layer );
+      lprintf( LOG_MODULE ": VO_STILL_IMAGE\n");
+    st = this->a.b.vdp_video_mixer_render (this->video_mixer, VDP_INVALID_HANDLE, 0,
+      VDP_VIDEO_MIXER_PICTURE_STRUCTURE_FRAME, 0, 0, surface, 0, 0, &vid_source, s->surface, &out_dest, vid_dest, layer_count, layer);
     VDPAU_IF_ERROR ("vdp_video_mixer_render error");
 
     vdpau_grab_current_output_surface( this, frame->vo_frame.vpts );
-    this->a.b.vdp_queue_display( this->vdp_queue, this->output_surface[this->current_output_surface], this->sc.gui_width, this->sc.gui_height, 0 );
+    this->a.b.vdp_queue_display (this->vdp_queue, s->surface, this->sc.gui_width, this->sc.gui_height, 0);
     vdpau_shift_queue (this);
+    /* s = this->output_surfaces + this->current_output_surface; */
   }
 
   DO_UNLOCKDISPLAY (this);
@@ -2503,7 +2538,7 @@ static int vdpau_gui_data_exchange (vo_driver_t *this_gen, int data_type, void *
           previous = this->current_output_surface - 1;
         else
           previous = this->queue_length - 1;
-        this->a.b.vdp_queue_display( this->vdp_queue, this->output_surface[previous], 0, 0, 0 );
+        this->a.b.vdp_queue_display (this->vdp_queue, this->output_surfaces[previous].surface, 0, 0, 0);
         DO_UNLOCKDISPLAY (this);
         pthread_mutex_unlock(&this->drawable_lock);
       }
@@ -2587,29 +2622,19 @@ static void vdpau_dispose (vo_driver_t *this_gen)
   if ( this->video_mixer!=VDP_INVALID_HANDLE )
     this->a.b.vdp_video_mixer_destroy( this->video_mixer );
 
-  if ( this->soft_surface != VDP_INVALID_HANDLE ) {
-    DO_LOCKDISPLAY (this);
-    this->a.b.vdp_video_surface_destroy( this->soft_surface );
-    DO_UNLOCKDISPLAY (this);
-  }
+  vdpau_video_surf_delete (this, &this->soft_surface);
 
   if ( this->a.b.vdp_output_surface_destroy ) {
     DO_LOCKDISPLAY (this);
-    if (this->ovl_main_render_surface.surface != VDP_INVALID_HANDLE)
-      this->a.b.vdp_output_surface_destroy( this->ovl_main_render_surface.surface );
+    vdpau_output_surf_delete (this, &this->ovl_main_render_surface);
     for (i = 0; i < this->num_ovls; ++i) {
       vdpau_overlay_t *ovl = &this->overlays[i];
-      if (ovl->render_surface.surface != VDP_INVALID_HANDLE)
-        this->a.b.vdp_output_surface_destroy( ovl->render_surface.surface );
+      vdpau_output_surf_delete (this, &ovl->render_surface);
     }
-    for ( i=0; i<this->queue_length; ++i ) {
-      if ( this->output_surface[i] != VDP_INVALID_HANDLE )
-        this->a.b.vdp_output_surface_destroy( this->output_surface[i] );
-    }
-    for ( i=0; i<this->output_surface_buffer_size; ++i ) {
-      if ( this->output_surface_buffer[i].surface != VDP_INVALID_HANDLE )
-        this->a.b.vdp_output_surface_destroy( this->output_surface_buffer[i].surface );
-    }
+    for (i = 0; i < this->queue_length; ++i)
+      vdpau_output_surf_delete (this, this->output_surfaces + i);
+    for (i = 0; i < this->output_surface_buffer_size; ++i)
+      vdpau_output_surf_delete (this, this->output_surface_buffer + i);
     DO_UNLOCKDISPLAY (this);
   }
 
@@ -2635,7 +2660,7 @@ static int vdpau_get_funcs (vdpau_driver_t *this) {
     VdpStatus st = this->vdp_get_proc_address (this->vdp_device, func->id, t);
     if (st != VDP_STATUS_OK) {
       xprintf (this->xine, XINE_VERBOSITY_LOG,
-        "vo_vdpau: no address for %s.\n", func->name);
+        LOG_MODULE ": no address for %s.\n", func->name);
       return 1;
     }
     func++;
@@ -2645,7 +2670,7 @@ static int vdpau_get_funcs (vdpau_driver_t *this) {
     VdpStatus st = this->vdp_get_proc_address (this->vdp_device, func->id, t);
     if (st != VDP_STATUS_OK) {
       xprintf (this->xine, XINE_VERBOSITY_LOG,
-        "vo_vdpau: no address for %s: %s.\n", func->name, this->a.b.vdp_get_error_string (st));
+        LOG_MODULE ": no address for %s: %s.\n", func->name, this->a.b.vdp_get_error_string (st));
       return 1;
     }
     func++;
@@ -2674,10 +2699,10 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   if (st != VDP_STATUS_OK) {
     if (st == VDP_STATUS_NO_IMPLEMENTATION)
       xprintf (this->xine, XINE_VERBOSITY_LOG,
-        "vo_vdpau: no vdp device: No vdpau implementation.\n");
+        LOG_MODULE ": no vdp device: No vdpau implementation.\n");
     else
       xprintf (this->xine, XINE_VERBOSITY_LOG,
-        "vo_vdpau: no vdp device: unsupported GPU?\n");
+        LOG_MODULE ": no vdp device: unsupported GPU?\n");
     free (this);
     return NULL;
   }
@@ -2717,9 +2742,9 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   this->vo_driver.new_grab_video_frame = NULL; /* see below */
 
   this->video_mixer = VDP_INVALID_HANDLE;
-  for ( i=0; i<NOUTPUTSURFACE; ++i )
-    this->output_surface[i] = VDP_INVALID_HANDLE;
-  this->soft_surface = VDP_INVALID_HANDLE;
+  for (i = 0; i < NOUTPUTSURFACE; ++i)
+    this->output_surfaces[i].surface = VDP_INVALID_HANDLE;
+  this->soft_surface.surface = VDP_INVALID_HANDLE;
   this->vdp_queue = VDP_INVALID_HANDLE;
   this->vdp_queue_target = VDP_INVALID_HANDLE;
 
@@ -2753,16 +2778,16 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   {
     uint32_t tmp;
     this->a.b.vdp_get_api_version (&tmp);
-    xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: vdpau API version : %d\n", tmp);
+    xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": vdpau API version : %d\n", tmp);
   }
   {
     const char *s;
     st = this->a.b.vdp_get_information_string (&s);
-    xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: vdpau implementation description : %s\n", s);
+    xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": vdpau implementation description : %s\n", s);
   }
 #define VDPAU_INIT_BAIL(text) \
   if (st != VDP_STATUS_OK) { \
-    xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: %s: %s.\n", text, this->a.b.vdp_get_error_string (st)); \
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": %s: %s.\n", text, this->a.b.vdp_get_error_string (st)); \
     this->vo_driver.dispose (&this->vo_driver); \
     return NULL; \
   }
@@ -2774,29 +2799,29 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
       VDP_CHROMA_TYPE_422, &ok, &max_surface_width, &max_surface_height);
     VDPAU_INIT_BAIL ("Failed to check vdpau chroma type 4:2:2 capability");
     if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: VideoSurface doesn't support chroma type 4:2:2, sorry.\n");
+      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": VideoSurface doesn't support chroma type 4:2:2, sorry.\n");
       vdpau_dispose (&this->vo_driver);
       return NULL;
     }
     xprintf (class->xine, XINE_VERBOSITY_DEBUG,
-      "vo_vdpau: maximum video surface size for chroma type 4:2:2 is %dx%d.\n",(int)max_surface_width, (int)max_surface_height);
+      LOG_MODULE ": maximum video surface size for chroma type 4:2:2 is %dx%d.\n",(int)max_surface_width, (int)max_surface_height);
 
     st = this->a.b.vdp_video_surface_query_capabilities (this->vdp_device,
       VDP_CHROMA_TYPE_420, &ok, &max_surface_width, &max_surface_height);
     VDPAU_INIT_BAIL ("Failed to check vdpau chroma type 4:2:0 capability");
     if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: VideoSurface doesn't support chroma type 4:2:0, sorry.\n");
+      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": VideoSurface doesn't support chroma type 4:2:0, sorry.\n");
       vdpau_dispose (&this->vo_driver);
       return NULL;
     }
     xprintf (class->xine, XINE_VERBOSITY_DEBUG,
-      "vo_vdpau: maximum video surface size for chroma type 4:2:0 is %dx%d\n", (int)max_surface_width, (int)max_surface_height);
+      LOG_MODULE ": maximum video surface size for chroma type 4:2:0 is %dx%d\n", (int)max_surface_width, (int)max_surface_height);
 
     st = this->a.b.vdp_video_surface_query_get_put_bits_ycbcr_capabilities (this->vdp_device,
       VDP_CHROMA_TYPE_422, VDP_YCBCR_FORMAT_YUYV, &ok);
     VDPAU_INIT_BAIL ("Failed to check vdpau yuy2 capability");
     if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: VideoSurface doesn't support yuy2, sorry.\n");
+      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": VideoSurface doesn't support yuy2, sorry.\n");
       vdpau_dispose (&this->vo_driver);
       return NULL;
     }
@@ -2805,7 +2830,7 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
       VDP_CHROMA_TYPE_420, VDP_YCBCR_FORMAT_YV12, &ok);
     VDPAU_INIT_BAIL ("Failed to check vdpau yv12 capability");
     if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: VideoSurface doesn't support yv12, sorry.\n");
+      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": VideoSurface doesn't support yv12, sorry.\n");
       vdpau_dispose (&this->vo_driver);
       return NULL;
     }
@@ -2813,16 +2838,16 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     st = this->a.b.vdp_output_surface_query_capabilities (this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, &ok, &max_surface_width, &max_surface_height);
     VDPAU_INIT_BAIL ("Failed to check vdpau rgba capability");
     if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: OutputSurface doesn't support rgba, sorry.\n");
+      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": OutputSurface doesn't support rgba, sorry.\n");
       vdpau_dispose (&this->vo_driver);
       return NULL;
     }
-    xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: maximum output surface size is %dx%d\n", (int)max_surface_width, (int)max_surface_height);
+    xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": maximum output surface size is %dx%d\n", (int)max_surface_width, (int)max_surface_height);
 
     st = this->a.b.vdp_output_surface_query_get_put_bits_native_capabilities (this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, &ok);
     VDPAU_INIT_BAIL ("Failed to check vdpau get/put bits native capability");
     if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: OutputSurface doesn't support get/put bits native, sorry.\n");
+      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": OutputSurface doesn't support get/put bits native, sorry.\n");
       vdpau_dispose (&this->vo_driver);
       return NULL;
     }
@@ -2830,7 +2855,7 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     st = this->a.b.vdp_output_surface_query_put_bits_ycbcr_capabilities (this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, VDP_YCBCR_FORMAT_V8U8Y8A8, &ok);
     VDPAU_INIT_BAIL ("Failed to check vdpau put bits ycbcr capability");
     if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: OutputSurface doesn't support put bits ycbcr, sorry.\n");
+      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": OutputSurface doesn't support put bits ycbcr, sorry.\n");
       vdpau_dispose (&this->vo_driver);
       return NULL;
     }
@@ -2852,14 +2877,11 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   this->back_color.alpha = 1;
   this->a.b.vdp_queue_set_background_color (this->vdp_queue, &this->back_color);
 
-  this->soft_surface_width = 320;
-  this->soft_surface_height = 240;
+  this->soft_surface.width = 320;
+  this->soft_surface.height = 240;
   this->soft_surface_format = XINE_IMGFMT_YV12;
-  VdpChromaType chroma = VDP_CHROMA_TYPE_420;
-  DO_LOCKDISPLAY (this);
-  st = this->a.b.vdp_video_surface_create (this->vdp_device,
-    chroma, this->soft_surface_width, this->soft_surface_height, &this->soft_surface);
-  DO_UNLOCKDISPLAY (this);
+  this->soft_surface.chroma = VDP_CHROMA_TYPE_420;
+  st = vdpau_video_surf_new (this, &this->soft_surface);
   VDPAU_INIT_BAIL ("Can't create video surface !!");
 
   this->output_surface_buffer_size = config->register_num (config, "video.output.vdpau_output_surface_buffer_size", 10, /* default */
@@ -2870,7 +2892,7 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     this->output_surface_buffer_size = 2;
   if (this->output_surface_buffer_size > NOUTPUTSURFACEBUFFER)
     this->output_surface_buffer_size = NOUTPUTSURFACEBUFFER;
-  xprintf(class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: hold a maximum of %d video output surfaces for reuse\n", this->output_surface_buffer_size);
+  xprintf(class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": hold a maximum of %d video output surfaces for reuse\n", this->output_surface_buffer_size);
 
   this->num_big_output_surfaces_created = 0;
   for (i = 0; i < this->output_surface_buffer_size; ++i)
@@ -2887,16 +2909,15 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   if (this->queue_user_length > NOUTPUTSURFACE)
     this->queue_user_length = NOUTPUTSURFACE;
   this->queue_length = this->queue_user_length;
-  xprintf(class->xine, XINE_VERBOSITY_LOG, "vo_vdpau: using %d output surfaces of size %dx%d for display queue\n", this->queue_length, this->display_width, this->display_height);
+  xprintf(class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": using %d output surfaces of size %dx%d for display queue\n", this->queue_length, this->display_width, this->display_height);
 
   DO_LOCKDISPLAY (this);
   this->current_output_surface = 0;
   this->init_queue = 0;
   for ( i=0; i<this->queue_length; ++i ) {
-    this->output_surface_width[i] = this->display_width;
-    this->output_surface_height[i] = this->display_height;
-    st = this->a.b.vdp_output_surface_create (this->vdp_device,
-      VDP_RGBA_FORMAT_B8G8R8A8, this->output_surface_width[i], this->output_surface_height[i], &this->output_surface[i]);
+    this->output_surfaces[i].width = this->display_width;
+    this->output_surfaces[i].height = this->display_height;
+    st = vdpau_output_surf_new (this, this->output_surfaces + i);
     if (st != VDP_STATUS_OK)
       break;
   }
@@ -2971,9 +2992,9 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     this->a.b.vdp_video_mixer_query_attribute_support (this->vdp_device,
       VDP_VIDEO_MIXER_ATTRIBUTE_BACKGROUND_COLOR, &this->background_is_supported);
 
-    this->video_mixer_chroma = chroma;
-    this->video_mixer_width = this->soft_surface_width;
-    this->video_mixer_height = this->soft_surface_height;
+    this->video_mixer_chroma = this->soft_surface.chroma;
+    this->video_mixer_width = this->soft_surface.width;
+    this->video_mixer_height = this->soft_surface.height;
     st = vdpau_new_video_mixer (this);
     VDPAU_INIT_BAIL ("Can't create video mixer !!");
 
@@ -3081,21 +3102,21 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     st = this->a.b.vdp_decoder_query_capabilities (this->vdp_device, VDP_DECODER_PROFILE_H264_MAIN, &ok, &ml, &mr, &mw, &mh);
     VDPAU_IF_ERROR ("getting h264_supported failed");
     else if (!ok)
-      xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: this hardware doesn't support h264.\n");
+      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": this hardware doesn't support h264.\n");
     else
       this->capabilities |= VO_CAP_VDPAU_H264;
 
     st = this->a.b.vdp_decoder_query_capabilities (this->vdp_device, VDP_DECODER_PROFILE_VC1_MAIN, &ok, &ml, &mr, &mw, &mh);
     VDPAU_IF_ERROR ("getting vc1_supported failed");
     else if (!ok)
-      xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: this hardware doesn't support vc1.\n");
+      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": this hardware doesn't support vc1.\n");
     else
       this->capabilities |= VO_CAP_VDPAU_VC1;
 
     st = this->a.b.vdp_decoder_query_capabilities (this->vdp_device, VDP_DECODER_PROFILE_MPEG2_MAIN, &ok, &ml, &mr, &mw, &mh);
     VDPAU_IF_ERROR ("getting mpeg12_supported failed");
     else if (!ok)
-      xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: this hardware doesn't support mpeg1/2.\n");
+      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": this hardware doesn't support mpeg1/2.\n");
     else
       this->capabilities |= VO_CAP_VDPAU_MPEG12;
 
@@ -3103,7 +3124,7 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     st = this->a.b.vdp_decoder_query_capabilities (this->vdp_device, VDP_DECODER_PROFILE_MPEG4_PART2_ASP, &ok, &ml, &mr, &mw, &mh);
     VDPAU_IF_ERROR ("getting mpeg4-part2_supported failed");
     else if (!ok)
-      xprintf (this->xine, XINE_VERBOSITY_LOG, "vo_vdpau: this hardware doesn't support mpeg4-part2.\n");
+      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": this hardware doesn't support mpeg4-part2.\n");
     else
       this->capabilities |= VO_CAP_VDPAU_MPEG4;
 #endif
