@@ -130,6 +130,7 @@ typedef struct {
   int                width, height, format, flags;
   double             ratio;
 
+  int                a_width, a_height;
   int                surface_cleared_nr;
 
   vdpau_accel_t     vdpau_accel_data;
@@ -1180,9 +1181,9 @@ static void vdpau_duplicate_frame_data (vo_frame_t *frame_gen, vo_frame_t *origi
   }
 
   if (!(orig->flags & VO_CHROMA_422)) {
-    int w = (orig->vo_frame.width + 15) & ~15;
-    int ysize = w * orig->vo_frame.height;
-    int uvsize = (w >> 1) * ((orig->vo_frame.height + 1) >> 1);
+    int w = (orig->a_width + 15) & ~15;
+    int ysize = w * orig->a_height;
+    int uvsize = (w >> 1) * ((orig->a_height + 1) >> 1);
     frame->vo_frame.pitches[0] = w;
     frame->vo_frame.pitches[1] = w >> 1;
     frame->vo_frame.pitches[2] = w >> 1;
@@ -1191,8 +1192,8 @@ static void vdpau_duplicate_frame_data (vo_frame_t *frame_gen, vo_frame_t *origi
     frame->vo_frame.base[2] = frame->vo_frame.base[1] + uvsize;
     format = VDP_YCBCR_FORMAT_YV12;
   } else {
-    frame->vo_frame.pitches[0] = ((orig->vo_frame.width + 15) & ~15) << 1;
-    frame->vo_frame.base[0] = xine_malloc_aligned (frame->vo_frame.pitches[0] * orig->vo_frame.height);
+    frame->vo_frame.pitches[0] = ((orig->a_width + 15) & ~15) << 1;
+    frame->vo_frame.base[0] = xine_malloc_aligned (frame->vo_frame.pitches[0] * orig->a_height);
     format = VDP_YCBCR_FORMAT_YUYV;
   }
 
@@ -1218,31 +1219,20 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
 {
   vdpau_driver_t *this = (vdpau_driver_t *) this_gen;
   vdpau_frame_t *frame = (vdpau_frame_t *) frame_gen;
-  uint32_t requested_width = width;
-  uint32_t requested_height = height;
-
   int clear = 0;
 
   if ( flags & VO_NEW_SEQUENCE_FLAG )
     ++this->surface_cleared_nr;
 
-  VdpChromaType chroma = (flags & VO_CHROMA_422) ? VDP_CHROMA_TYPE_422 : VDP_CHROMA_TYPE_420;
+  /* VDPAU constraints?? */
+  width = (width + 3) & ~3;
+  height = (height + 3) & ~3;
 
-  /* adjust width and height to meet xine and VDPAU constraints */
-  width = (width + ((flags & VO_CHROMA_422) ? 3 : 15)) & ~((flags & VO_CHROMA_422) ? 3 : 15); /* xine constraint */
-  height = (height + 3) & ~3; /* VDPAU constraint */
-  /* any excess pixels from the adjustment will be cropped away */
-  frame->vo_frame.width = width;
-  frame->vo_frame.height = height;
-  frame->vo_frame.crop_right += width - requested_width;
-  frame->vo_frame.crop_bottom += height - requested_height;
-
-  /* Check frame size and format and reallocate if necessary */
-  if   ((frame->width  != (int)width)
-    ||  (frame->height != (int)height)
-    ||  (frame->format != format)
-    || ((frame->format == XINE_IMGFMT_VDPAU) && (frame->vdpau_accel_data.chroma != chroma))
-    ||  (frame->vdpau_accel_data.vdp_runtime_nr != this->vdp_runtime_nr)) {
+  /* fast check the most common case */
+  if ((frame->width ^ width) | (frame->height ^ height)
+    | (frame->format ^ format)
+    | ((frame->flags ^ flags) & VO_CHROMA_422)
+    | (frame->vdpau_accel_data.vdp_runtime_nr ^ this->vdp_runtime_nr)) {
 
     /* (re-) allocate render space */
     xine_freep_aligned (&frame->vo_frame.base[0]);
@@ -1253,6 +1243,8 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       int w = (width + 15) & ~15;
       int ysize = w * height;
       int uvsize = (w >> 1) * ((height + 1) >> 1);
+      frame->a_width = w;
+      frame->a_height = height;
       frame->vo_frame.pitches[0] = w;
       frame->vo_frame.pitches[1] = w >> 1;
       frame->vo_frame.pitches[2] = w >> 1;
@@ -1268,6 +1260,8 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       frame->vo_frame.base[2] = frame->vo_frame.base[1] + uvsize;
     } else if (format == XINE_IMGFMT_YUY2){
       frame->vo_frame.pitches[0] = ((width + 15) & ~15) << 1;
+      frame->a_width = frame->vo_frame.pitches[0] >> 1;
+      frame->a_height = height;
       frame->vo_frame.base[0] = xine_malloc_aligned (frame->vo_frame.pitches[0] * height);
       if (frame->vo_frame.base[0]) {
         const union {uint8_t bytes[4]; uint32_t word;} black = {{0, 128, 0, 128}};
@@ -1282,7 +1276,7 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       }
     }
 
-    if ( frame->vdpau_accel_data.vdp_runtime_nr != this->vdp_runtime_nr ) {
+    if (frame->vdpau_accel_data.vdp_runtime_nr != this->vdp_runtime_nr) {
       frame->vdpau_accel_data.surface = VDP_INVALID_HANDLE;
       frame->vdpau_accel_data.vdp_runtime_nr = this->vdp_runtime_nr;
       frame->vdpau_accel_data.vdp_device = this->vdp_device;
@@ -1290,11 +1284,10 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       frame->vo_frame.proc_provide_standard_frame_data = NULL;
     }
 
-    if ( frame->vdpau_accel_data.surface != VDP_INVALID_HANDLE  ) {
-      if  ((frame->width  != (int)width)
-        || (frame->height != (int)height)
-        || (format != XINE_IMGFMT_VDPAU)
-        || (frame->vdpau_accel_data.chroma != chroma)) {
+    if (frame->vdpau_accel_data.surface != VDP_INVALID_HANDLE) {
+      if ((frame->width ^ width) | (frame->height ^ height)
+        | ((frame->flags ^ flags) & VO_CHROMA_422)
+        | (format ^ XINE_IMGFMT_VDPAU)) {
         lprintf("vo_vdpau: update_frame - destroy surface\n");
         DO_LOCKDISPLAY (this);
         this->a.b.vdp_video_surface_destroy( frame->vdpau_accel_data.surface );
@@ -1306,9 +1299,14 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       }
     }
 
-    if ( (format == XINE_IMGFMT_VDPAU) && (frame->vdpau_accel_data.surface == VDP_INVALID_HANDLE) ) {
+    if ((format == XINE_IMGFMT_VDPAU) && (frame->vdpau_accel_data.surface == VDP_INVALID_HANDLE)) {
+      VdpChromaType chroma = (flags & VO_CHROMA_422) ? VDP_CHROMA_TYPE_422 : VDP_CHROMA_TYPE_420;
+      VdpStatus st;
+
+      frame->a_width = width;
+      frame->a_height = height;
       DO_LOCKDISPLAY (this);
-      VdpStatus st = this->a.b.vdp_video_surface_create( this->vdp_device, chroma, width, height, &frame->vdpau_accel_data.surface );
+      st = this->a.b.vdp_video_surface_create (this->vdp_device, chroma, width, height, &frame->vdpau_accel_data.surface);
       DO_UNLOCKDISPLAY (this);
       VDPAU_IF_ERROR ("failed to create surface !!");
       else {
@@ -1326,10 +1324,18 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
 
           st = this->a.b.vdp_video_surface_get_parameters (frame->vdpau_accel_data.surface, &ct, &w, &h);
           VDPAU_IF_ERROR ("failed to get surface parameters !!");
-          else if ((w != width) || (h != height)) {
-            xprintf (this->xine, XINE_VERBOSITY_LOG,
-              "vo_vdpau: video surface doesn't match size constraints (%u x %u) -> (%u x %u) != (%u x %u). Segfaults ahead!\n",
-              requested_width, requested_height, width, height, w, h);
+          else {
+            frame->a_width = w;
+            frame->a_height = h;
+            if ((w < width) || (h < height)) {
+              xprintf (this->xine, XINE_VERBOSITY_LOG,
+                "vo_vdpau: video surface size mismatch (%u x %u) != (%u x %u). Segfaults ahead!\n",
+                width, height, w, h);
+            } else if ((w != width) || (h != height)) {
+              xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+                "vo_vdpau: video surface (%u x %u) aligned to (%u x %u).\n",
+                width, height, w, h);
+            }
           }
         }
       }
@@ -1347,11 +1353,15 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
     static const uint32_t pitches[] = { 0, 0, 0 };
     lprintf( "clear surface: %d\n", frame->vdpau_accel_data.surface );
     if ( frame->vdpau_accel_data.chroma == VDP_CHROMA_TYPE_422 ) {
-      uint8_t *cb = malloc (frame->width * 2);
+      uint8_t *cb = malloc (frame->a_width * 2);
       if (cb) {
         VdpStatus st;
         const void * const data[] = { cb };
-        memset (cb, 127, frame->width * 2);
+        const union {uint8_t bytes[4]; uint32_t word;} black = {{0, 128, 0, 128}};
+        uint32_t *q = (uint32_t *)cb;
+        int i;
+        for (i = frame->a_width * 2 / 4; i > 0; i--)
+          *q++ = black.word;
         DO_LOCKDISPLAY (this);
         st = this->a.b.vdp_video_surface_putbits_ycbcr (frame->vdpau_accel_data.surface, VDP_YCBCR_FORMAT_YUYV, data, pitches);
         DO_UNLOCKDISPLAY (this);
@@ -1360,11 +1370,12 @@ static void vdpau_update_frame_format (vo_driver_t *this_gen, vo_frame_t *frame_
       }
     }
     else {
-      uint8_t *cb = malloc (frame->width);
+      uint8_t *cb = malloc ((frame->a_width * 3 + 1) / 2);
       if (cb) {
         VdpStatus st;
-        const void * const data[] = { cb, cb, cb };
-        memset (cb, 127, frame->width);
+        const void * const data[] = { cb, cb + frame->a_width, cb + frame->a_width };
+        memset (cb, 0, frame->a_width);
+        memset (cb + frame->a_width, 128, (frame->a_width + 1) >> 1);
         DO_LOCKDISPLAY (this);
         st = this->a.b.vdp_video_surface_putbits_ycbcr (frame->vdpau_accel_data.surface, VDP_YCBCR_FORMAT_YV12, data, pitches);
         DO_UNLOCKDISPLAY (this);
@@ -3165,4 +3176,3 @@ const plugin_info_t xine_plugin_info[] EXPORTED = {
   { PLUGIN_VIDEO_OUT, 22, "vdpau", XINE_VERSION_CODE, &vo_info_vdpau, vdpau_init_class },
   { PLUGIN_NONE, 0, NULL, 0, NULL, NULL }
 };
-
