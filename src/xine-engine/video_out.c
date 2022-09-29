@@ -2114,6 +2114,8 @@ static vo_frame_t *next_frame (vos_t *this, int64_t *vpts) {
         this->rp.last_flushed = NULL;
         img->vpts = *vpts;
         *vpts = img->vpts + (img->duration ? img->duration : DEFAULT_FRAME_DURATION);
+        xprintf (&this->xine->x, XINE_VERBOSITY_DEBUG,
+          LOG_MODULE ": showing filler frame @ vpts %" PRId64 ".\n", *vpts);
         return img;
       }
       this->rp.wakeups_early++;
@@ -3359,4 +3361,3 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
 
   return &this->vo;
 }
-
