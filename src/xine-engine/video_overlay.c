@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2018 the xine project
+ * Copyright (C) 2000-2022 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -30,18 +30,15 @@
 
 #include <xine/buffer.h>
 #include <xine/xine_internal.h>
+#include <xine/sorted_array.h>
 #include <xine/xineutils.h>
 #include <xine/video_overlay.h>
+
 #include "bswap.h"
 
 /*
 #define LOG_DEBUG
 */
-
-typedef struct video_overlay_events_s {
-  video_overlay_event_t  *event;
-  uint32_t	next_event;
-} video_overlay_events_t;
 
 typedef struct video_overlay_showing_s {
   int32_t	handle; /* -1 means not allocated */
@@ -53,8 +50,11 @@ typedef struct video_overlay_s {
 
   xine_t                   *xine;
 
+  video_overlay_event_t     ebuf[MAX_EVENTS];
+
   pthread_mutex_t           events_mutex;
-  video_overlay_events_t    events[MAX_EVENTS];
+  xine_sarray_t            *event_wait, *event_free;
+
   pthread_mutex_t           objects_mutex;
   video_overlay_object_t    objects[MAX_OBJECTS];
   pthread_mutex_t           showing_mutex;
@@ -103,37 +103,31 @@ static void remove_showing_handle( video_overlay_t *this, int32_t handle )
   pthread_mutex_unlock( &this->showing_mutex );
 }
 
+static void _video_overlay_event_free (video_overlay_t *this, video_overlay_event_t *event) {
+  if (event->object.overlay) {
+    _x_freep (&event->object.overlay->rle);
+    _x_freep (&event->object.overlay);
+  }
+  event->event_type = OVERLAY_EVENT_NULL;
+  xine_sarray_add (this->event_free, event);
+}
+
 static void remove_events_handle( video_overlay_t *this, int32_t handle, int lock )
 {
-  uint32_t   last_event,this_event;
+  video_overlay_event_t *event;
+  int i;
 
   if( lock )
     pthread_mutex_lock( &this->events_mutex );
 
-  this_event=0;
-  do {
-    last_event=this_event;
-    this_event=this->events[last_event].next_event;
-
-    while( this_event &&
-        this->events[this_event].event->object.handle == handle ) {
-      /* remove event from pts list */
-      this->events[last_event].next_event=
-        this->events[this_event].next_event;
-
-      /* free its overlay */
-      if( this->events[this_event].event->object.overlay ) {
-        _x_freep( &this->events[this_event].event->object.overlay->rle );
-        _x_freep( &this->events[this_event].event->object.overlay );
-      }
-
-      /* mark as free */
-      this->events[this_event].next_event = 0;
-      this->events[this_event].event->event_type = OVERLAY_EVENT_NULL;
-
-      this_event=this->events[last_event].next_event;
+  for (i = 0; (event = xine_sarray_get (this->event_wait, i)) != NULL; ) {
+    if (event->object.handle == handle) {
+      xine_sarray_remove (this->event_wait, i);
+      _video_overlay_event_free (this, event);
+    } else {
+      i++;
     }
-  } while ( this_event );
+  }
 
   if( lock )
     pthread_mutex_unlock( &this->events_mutex );
@@ -198,18 +192,13 @@ static void video_overlay_reset (video_overlay_t *this) {
   int i;
 
   pthread_mutex_lock (&this->events_mutex);
-  for (i=0; i < MAX_EVENTS; i++) {
-    if (this->events[i].event == NULL) {
-      this->events[i].event = calloc(1, sizeof(video_overlay_event_t));
-#ifdef LOG_DEBUG
-      printf ("video_overlay: MALLOC2: this->events[%d].event %p, len=%d\n",
-	      i,
-	      this->events[i].event,
-	      sizeof(video_overlay_event_t));
-#endif
-    }
-    this->events[i].event->event_type = 0;  /* Empty slot */
-    this->events[i].next_event = 0;
+  xine_sarray_clear (this->event_free);
+  xine_sarray_clear (this->event_wait);
+  for (i = 0; i < MAX_EVENTS; i++) {
+    this->ebuf[i].event_type = 0;
+    this->ebuf[i].object.overlay = NULL;
+    this->ebuf[i].object.palette = NULL;
+    xine_sarray_add (this->event_free, this->ebuf + i);
   }
   pthread_mutex_unlock (&this->events_mutex);
 
@@ -252,68 +241,51 @@ static void video_overlay_init (video_overlay_manager_t *this_gen) {
 static int32_t video_overlay_add_event(video_overlay_manager_t *this_gen,  void *event_gen ) {
   video_overlay_event_t *event = (video_overlay_event_t *) event_gen;
   video_overlay_t *this = (video_overlay_t *) this_gen;
-  uint32_t   last_event,this_event,new_event;
 
   pthread_mutex_lock (&this->events_mutex);
 
-  /* We skip the 0 entry because that is used as a pointer to the first event.*/
-  /* Find a free event slot */
-  for( new_event = 1; new_event<MAX_EVENTS &&
-       this->events[new_event].event->event_type > 0; new_event++ )
-    ;
+  if (xine_sarray_size (this->event_free) > 0) {
+    video_overlay_event_t *new_event = xine_sarray_get (this->event_free, 0);
 
-  if (new_event < MAX_EVENTS) {
-    /* Find position in event queue to be added. */
-    this_event=0;
-    /* Find where in the current queue to insert the event. I.E. Sort it. */
-    do {
-      last_event=this_event;
-      this_event=this->events[last_event].next_event;
-    } while ( this_event && this->events[this_event].event->vpts <= event->vpts );
-
-    this->events[last_event].next_event=new_event;
-    this->events[new_event].next_event=this_event;
+    xine_sarray_remove (this->event_free, 0);
 
     /* memcpy everything except the actual image */
-    if ( this->events[new_event].event == NULL ) {
-      xprintf(this->xine, XINE_VERBOSITY_DEBUG, "video_overlay: error: event slot is NULL!\n");
-    }
-    this->events[new_event].event->event_type=event->event_type;
-    this->events[new_event].event->vpts=event->vpts;
-    this->events[new_event].event->object.handle=event->object.handle;
-    this->events[new_event].event->object.pts=event->object.pts;
+    new_event->event_type = event->event_type;
+    new_event->vpts = event->vpts;
+    new_event->object.handle = event->object.handle;
+    new_event->object.pts = event->object.pts;
 
-    if ( this->events[new_event].event->object.overlay ) {
-      xprintf(this->xine, XINE_VERBOSITY_DEBUG, "video_overlay: add_event: event->object.overlay was not freed!\n");
+    if (new_event->object.overlay) {
+      xprintf (this->xine, XINE_VERBOSITY_DEBUG, "video_overlay: add_event: event->object.overlay was not freed!\n");
     }
 
-    if( event->object.overlay ) {
-      int i;
-      for(i = 0; i < OVL_PALETTE_SIZE; i++) {
-	if(event->object.overlay->trans[i] >= OVL_MAX_OPACITY)
-	  event->object.overlay->trans[i] = OVL_MAX_OPACITY;
-	if(event->object.overlay->hili_trans[i] >= OVL_MAX_OPACITY)
-	  event->object.overlay->hili_trans[i] = OVL_MAX_OPACITY;
+    if (event->object.overlay) {
+      new_event->object.overlay = malloc (sizeof (vo_overlay_t));
+      if (new_event->object.overlay) {
+        int i;
+        xine_fast_memcpy (new_event->object.overlay, event->object.overlay, sizeof (vo_overlay_t));
+        for (i = 0; i < OVL_PALETTE_SIZE; i++) {
+          if (new_event->object.overlay->trans[i] >= OVL_MAX_OPACITY)
+            new_event->object.overlay->trans[i] = OVL_MAX_OPACITY;
+          if (new_event->object.overlay->hili_trans[i] >= OVL_MAX_OPACITY)
+            new_event->object.overlay->hili_trans[i] = OVL_MAX_OPACITY;
+        }
+        /* We took the callers rle and data, therefore it will be our job to free it */
+        /* clear callers overlay so it will not be freed twice */
+        memset (event->object.overlay, 0, sizeof (vo_overlay_t));
       }
-
-      this->events[new_event].event->object.overlay = calloc(1, sizeof(vo_overlay_t));
-      xine_fast_memcpy(this->events[new_event].event->object.overlay,
-           event->object.overlay, sizeof(vo_overlay_t));
-
-      /* We took the callers rle and data, therefore it will be our job to free it */
-      /* clear callers overlay so it will not be freed twice */
-      memset(event->object.overlay,0,sizeof(vo_overlay_t));
     } else {
-      this->events[new_event].event->object.overlay = NULL;
+      new_event->object.overlay = NULL;
     }
+
+    xine_sarray_add (this->event_wait, new_event);
+    pthread_mutex_unlock (&this->events_mutex);
+    return new_event - this->ebuf;
   } else {
-    xprintf(this->xine, XINE_VERBOSITY_DEBUG, "video_overlay:No spare subtitle event slots\n");
-    new_event = -1;
+    pthread_mutex_unlock (&this->events_mutex);
+    xprintf (this->xine, XINE_VERBOSITY_DEBUG, "video_overlay:No spare subtitle event slots\n");
+    return -1;
   }
-
-  pthread_mutex_unlock (&this->events_mutex);
-
-  return new_event;
 }
 
 
@@ -344,30 +316,29 @@ static void video_overlay_print_overlay( vo_overlay_t *ovl ) {
 */
 static int video_overlay_event( video_overlay_t *this, int64_t vpts ) {
   int32_t      handle;
-  uint32_t     this_event;
+  video_overlay_event_t *event;
   int          processed = 0;
 
   pthread_mutex_lock (&this->events_mutex);
 
-  this_event=this->events[0].next_event;
-  while ( this_event && (vpts > this->events[this_event].event->vpts ||
-          vpts == 0) ) {
+  for (; ((event = xine_sarray_get (this->event_wait, 0)) != NULL) && ((vpts > event->vpts) || (vpts == 0)); ) {
     processed++;
-    handle=this->events[this_event].event->object.handle;
+    handle = event->object.handle;
 #ifdef LOG_DEBUG
     printf ("video_overlay: video_overlay_event: handle = %d\n", handle);
 #endif
-    _x_assert(handle >= 0);
-    if ( handle < 0 ) break;
+    _x_assert (handle >= 0);
+    if (handle < 0)
+      break;
 
-    switch( this->events[this_event].event->event_type ) {
+    switch (event->event_type) {
       case OVERLAY_EVENT_SHOW:
 #ifdef LOG_DEBUG
         printf ("video_overlay: SHOW SPU NOW\n");
 #endif
-        if (this->events[this_event].event->object.overlay != NULL) {
+        if (event->object.overlay != NULL) {
 #ifdef LOG_DEBUG
-          video_overlay_print_overlay( this->events[this_event].event->object.overlay ) ;
+          video_overlay_print_overlay (event->object.overlay);
 #endif
           /* this->objects[handle].overlay is about to be
            * overwritten by this event data. make sure we free it if needed.
@@ -379,11 +350,9 @@ static int video_overlay_event( video_overlay_t *this, int64_t vpts ) {
           if( this->objects[handle].overlay ) {
             xprintf(this->xine, XINE_VERBOSITY_DEBUG, "video_overlay: error: object->overlay was not freed!\n");
           }
-          this->objects[handle].overlay =
-             this->events[this_event].event->object.overlay;
-          this->objects[handle].pts =
-             this->events[this_event].event->object.pts;
-          this->events[this_event].event->object.overlay = NULL;
+          this->objects[handle].overlay = event->object.overlay;
+          this->objects[handle].pts = event->object.pts;
+          event->object.overlay = NULL;
 
           add_showing_handle( this, handle );
         }
@@ -394,11 +363,11 @@ static int video_overlay_event( video_overlay_t *this, int64_t vpts ) {
         printf ("video_overlay: HIDE SPU NOW\n");
 #endif
         /* free any overlay associated with this event */
-        if (this->events[this_event].event->object.overlay != NULL) {
-          set_argb_layer_ptr(&this->events[this_event].event->object.overlay->argb_layer, NULL);
+        if (event->object.overlay != NULL) {
+          set_argb_layer_ptr (&event->object.overlay->argb_layer, NULL);
 
-          _x_freep( &this->events[this_event].event->object.overlay->rle );
-          _x_freep( &this->events[this_event].event->object.overlay );
+          _x_freep (&event->object.overlay->rle);
+          _x_freep (&event->object.overlay);
         }
         remove_showing_handle( this, handle );
         break;
@@ -408,15 +377,15 @@ static int video_overlay_event( video_overlay_t *this, int64_t vpts ) {
         printf ("video_overlay: FREE SPU NOW\n");
 #endif
         /* free any overlay associated with this event */
-        if( this->events[this_event].event->object.overlay != NULL) {
-          set_argb_layer_ptr(&this->events[this_event].event->object.overlay->argb_layer, NULL);
+        if (event->object.overlay != NULL) {
+          set_argb_layer_ptr (&event->object.overlay->argb_layer, NULL);
 
-          _x_freep( &this->events[this_event].event->object.overlay->rle );
-          _x_freep( &this->events[this_event].event->object.overlay );
+          _x_freep (&event->object.overlay->rle);
+          _x_freep (&event->object.overlay);
         }
         /* this avoid removing this_event from the queue
          * (it will be removed at the end of this loop) */
-        this->events[this_event].event->object.handle = -1;
+        event->object.handle = -1;
         remove_showing_handle(this,handle);
         remove_events_handle(this,handle,0);
         internal_video_overlay_free_handle( this, handle );
@@ -432,19 +401,17 @@ static int video_overlay_event( video_overlay_t *this, int64_t vpts ) {
         /* This code drops buttons, where the button PTS derived from the NAV
 	 * packet on DVDs does not match the SPU PTS. Practical experience shows,
 	 * that this is not necessary and causes problems with some DVDs */
-        if ( (this->events[this_event].event->object.pts !=
-                this->objects[handle].pts) ) {
+        if (event->object.pts != this->objects[handle].pts) {
           xprintf (this->xine, XINE_VERBOSITY_DEBUG,
 		   "video_overlay:MENU BUTTON DROPPED menu pts=%lld spu pts=%lld\n",
-            this->events[this_event].event->object.pts,
+            event->object.pts,
             this->objects[handle].pts);
           break;
         }
 #endif
-        if ( (this->events[this_event].event->object.overlay != NULL) &&
-             (this->objects[handle].overlay) ) {
+        if ((event->object.overlay != NULL) && (this->objects[handle].overlay)) {
           vo_overlay_t *overlay = this->objects[handle].overlay;
-          vo_overlay_t *event_overlay = this->events[this_event].event->object.overlay;
+          vo_overlay_t *event_overlay = event->object.overlay;
 
 #ifdef LOG_DEBUG
           printf ("video_overlay:overlay present\n");
@@ -464,18 +431,18 @@ static int video_overlay_event( video_overlay_t *this, int64_t vpts ) {
           overlay->hili_trans[3] = event_overlay->hili_trans[3];
           overlay->hili_rgb_clut = event_overlay->hili_rgb_clut;
 #ifdef LOG_DEBUG
-          video_overlay_print_overlay( this->events[this_event].event->object.overlay ) ;
+          video_overlay_print_overlay (event->object.overlay);
 #endif
           add_showing_handle( this, handle );
         } else {
           xprintf (this->xine, XINE_VERBOSITY_DEBUG, "video_overlay:overlay not present\n");
         }
 
-        if( this->events[this_event].event->object.overlay->rle ) {
+        if (event->object.overlay->rle) {
           xprintf (this->xine, XINE_VERBOSITY_DEBUG, "video_overlay: warning EVENT_MENU_BUTTON with rle data\n");
-          _x_freep( &this->events[this_event].event->object.overlay->rle );
+          _x_freep (&event->object.overlay->rle);
         }
-        _x_freep (&this->events[this_event].event->object.overlay);
+        _x_freep (&event->object.overlay);
         break;
 
       default:
@@ -483,11 +450,9 @@ static int video_overlay_event( video_overlay_t *this, int64_t vpts ) {
         break;
     }
 
-    this->events[0].next_event = this->events[this_event].next_event;
-    this->events[this_event].next_event = 0;
-    this->events[this_event].event->event_type = 0;
-
-    this_event=this->events[0].next_event;
+    xine_sarray_remove (this->event_wait, 0);
+    event->event_type = 0;
+    xine_sarray_add (this->event_free, event);
   }
 
   pthread_mutex_unlock (&this->events_mutex);
@@ -709,18 +674,18 @@ static void video_overlay_dispose(video_overlay_manager_t *this_gen) {
   video_overlay_t *this = (video_overlay_t *) this_gen;
   int i;
 
-  for (i=0; i < MAX_EVENTS; i++) {
-    if (this->events[i].event != NULL) {
-      if (this->events[i].event->object.overlay != NULL) {
-        _x_freep (&this->events[i].event->object.overlay->rle);
-        _x_freep (&this->events[i].event->object.overlay);
-      }
-      _x_freep (&this->events[i].event);
+  for (i = 0; i < MAX_EVENTS; i++) {
+    if (this->ebuf[i].object.overlay) {
+      _x_freep (&this->ebuf[i].object.overlay->rle);
+      _x_freep (&this->ebuf[i].object.overlay);
     }
   }
 
   for (i=0; i < MAX_OBJECTS; i++)
     internal_video_overlay_free_handle(this, i);
+
+  xine_sarray_delete (this->event_wait);
+  xine_sarray_delete (this->event_free);
 
   pthread_mutex_destroy (&this->events_mutex);
   pthread_mutex_destroy (&this->objects_mutex);
@@ -730,6 +695,18 @@ static void video_overlay_dispose(video_overlay_manager_t *this_gen) {
 }
 
 
+static int _video_overlay_event_append (void *a, void *b) {
+  (void)a;
+  (void)b;
+  return 1;
+}
+
+static int _video_overlay_event_cmp (void *a, void *b) {
+  video_overlay_event_t *d = (video_overlay_event_t *)a;
+  video_overlay_event_t *e = (video_overlay_event_t *)b;
+  return (d->vpts < e->vpts) ? -1 : (d->vpts > e->vpts) ? 1 : 0;
+}
+
 video_overlay_manager_t *_x_video_overlay_new_manager (xine_t *xine) {
 
   int i;
@@ -737,10 +714,15 @@ video_overlay_manager_t *_x_video_overlay_new_manager (xine_t *xine) {
   if (!this)
     return NULL;
 
+  this->event_free = xine_sarray_new (MAX_EVENTS, _video_overlay_event_append);
+  xine_sarray_set_mode (this->event_free, XINE_SARRAY_MODE_LAST);
+  this->event_wait = xine_sarray_new (MAX_EVENTS, _video_overlay_event_cmp);
+  xine_sarray_set_mode (this->event_wait, XINE_SARRAY_MODE_LAST);
+
 #ifndef HAVE_ZERO_SAFE_MEM
   for (i = 0; i < MAX_EVENTS; i++) {
-    this->events[i].event = NULL;
-    this->events[i].next_event = 0;
+    this->ebuf[i].object.overlay = NULL;
+    this->ebuf[i].event_type = 0;
   }
 #endif
 
@@ -770,4 +752,3 @@ video_overlay_manager_t *_x_video_overlay_new_manager (xine_t *xine) {
 
   return &this->video_overlay;
 }
-
