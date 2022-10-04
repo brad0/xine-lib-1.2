@@ -59,11 +59,15 @@
 #define LOCKDISPLAY /*define this if you have a buggy libX11/xcb*/
 #endif
 
-#define DEINT_BOB                    1
-#define DEINT_HALF_TEMPORAL          2
-#define DEINT_HALF_TEMPORAL_SPATIAL  3
-#define DEINT_TEMPORAL               4
-#define DEINT_TEMPORAL_SPATIAL       5
+typedef enum {
+  DEINT_NONE = 0,
+  DEINT_BOB,
+  DEINT_HALF_TEMPORAL,
+  DEINT_HALF_TEMPORAL_SPATIAL,
+  DEINT_TEMPORAL,
+  DEINT_TEMPORAL_SPATIAL,
+  DEINT_LAST
+} _vdpau_deint_t;
 
 #define NUMBER_OF_DEINTERLACERS 5
 
@@ -376,13 +380,6 @@ typedef struct {
   uint32_t             video_mixer_width;
   uint32_t             video_mixer_height;
   int                  video_mixer_num_layers;
-  VdpBool              temporal_spatial_is_supported;
-  VdpBool              temporal_is_supported;
-  VdpBool              noise_reduction_is_supported;
-  VdpBool              sharpness_is_supported;
-  VdpBool              inverse_telecine_is_supported;
-  VdpBool              skip_chroma_is_supported;
-  VdpBool              background_is_supported;
 
   const char*          deinterlacers_name[NUMBER_OF_DEINTERLACERS+1];
   int                  deinterlacers_method[NUMBER_OF_DEINTERLACERS];
@@ -394,16 +391,30 @@ typedef struct {
 
   vdpau_frame_t        *back_frame[ NUM_FRAMES_BACK ];
 
-  uint32_t          capabilities;
+  uint32_t          capabilities, features;
   xine_t            *xine;
 
-  int               prop_changed;
+#define _VOVDP_S_BRIGHTNESS  0x0001
+#define _VOVDP_S_CONTRAST    0x0002
+#define _VOVDP_S_SATURATION  0x0004
+#define _VOVDP_S_HUE         0x0008
+#define _VOVDP_S_SHARPNESS   0x0010
+#define _VOVDP_S_NOISE_RED   0x0020
+#define _VOVDP_S_CSC         0x0040
+#define _VOVDP_S_TRANSFORM   0x0080
+#define _VOVDP_S_SCALE_LEVEL 0x0100
+#define _VOVDP_S_DEINT       0x0200
+#define _VOVDP_S_NO_CHROMA   0x0400
+#define _VOVDP_S_INV_TELE    0x0800
+#define _VOVDP_S_BGCOLOR     0x1000
+#define _VOVDP_S_ALL         0x1fff
+  uint32_t          prop_changed;
+
   int               transform;
   int               hue;
   int               saturation;
   int               brightness;
   int               contrast;
-  int               update_s_n;
   int               sharpness;
   int               noise;
   int               deinterlace;
@@ -425,7 +436,6 @@ typedef struct {
   int		            zoom_y;
 
   int               color_matrix;
-  int               update_csc;
   int               cm_state;
   uint8_t           cm_lut[32];
 } vdpau_driver_t;
@@ -443,7 +453,161 @@ typedef struct {
   xine_t              *xine;
 } vdpau_class_t;
 
+typedef struct {
+  uint32_t val1, val2;
+  uint8_t func;
+  char name[31];
+} _vdpau_features_t;
 
+#ifndef VDP_DECODER_PROFILE_MPEG4_PART2_ASP
+#  define VDP_DECODER_PROFILE_MPEG4_PART2_ASP 13
+#endif
+
+typedef enum {
+  _VOVDP_V_yuv422 = 0,
+  _VOVDP_V_yuv420,
+  _VOVDP_V_yuy2,
+  _VOVDP_V_yv12,
+  _VOVDP_O_rgba,
+  _VOVDP_O_rgba_soft,
+  _VOVDP_O_yuv,
+  _VOVDP_D_h264,
+  _VOVDP_D_vc1,
+  _VOVDP_D_mpeg12,
+  _VOVDP_D_mpeg4,
+  _VOVDP_M_noise_reduction,
+  _VOVDP_M_sharpness,
+  _VOVDP_I_temporal,
+  _VOVDP_I_temporal_spatial,
+  _VOVDP_I_inverse_telecine,
+  _VOVDP_I_no_chroma,
+  _VOVDP_A_background_color,
+  _VOVDP_A_color_matrix,
+  _VOVDP_LAST
+} _vdpau_feature_t;
+
+static const _vdpau_features_t vdpau_feature_list[] = {
+  [_VOVDP_V_yuv422]           = { VDP_CHROMA_TYPE_422,                 0,                         1, "video_yuv422" },
+  [_VOVDP_V_yuv420]           = { VDP_CHROMA_TYPE_420,                 0,                         1, "video_yuv420" },
+  [_VOVDP_V_yuy2]             = { VDP_CHROMA_TYPE_422,                 VDP_YCBCR_FORMAT_YUYV,     2, "video_yuy2" },
+  [_VOVDP_V_yv12]             = { VDP_CHROMA_TYPE_420,                 VDP_YCBCR_FORMAT_YV12,     2, "video_yv12" },
+  [_VOVDP_O_rgba]             = { VDP_RGBA_FORMAT_B8G8R8A8,            0,                         3, "output_rgba" },
+  [_VOVDP_O_rgba_soft]        = { VDP_RGBA_FORMAT_B8G8R8A8,            0,                         4, "output_rgba_soft" },
+  [_VOVDP_O_yuv]              = { VDP_RGBA_FORMAT_B8G8R8A8,            VDP_YCBCR_FORMAT_V8U8Y8A8, 5, "output_yuv" },
+  [_VOVDP_D_h264]             = { VDP_DECODER_PROFILE_H264_MAIN,       VO_CAP_VDPAU_H264,         6, "decode_h264" },
+  [_VOVDP_D_vc1]              = { VDP_DECODER_PROFILE_VC1_MAIN,        VO_CAP_VDPAU_VC1,          6, "decode_vc1" },
+  [_VOVDP_D_mpeg12]           = { VDP_DECODER_PROFILE_MPEG2_MAIN,      VO_CAP_VDPAU_MPEG12,       6, "decode_mpeg12" },
+  [_VOVDP_D_mpeg4]            = { VDP_DECODER_PROFILE_MPEG4_PART2_ASP, VO_CAP_VDPAU_MPEG4,        6, "decode_mpeg4" },
+  [_VOVDP_M_noise_reduction]  = { VDP_VIDEO_MIXER_FEATURE_NOISE_REDUCTION,VO_CAP_NOISE_REDUCTION, 7, "mix_noise_reduction" },
+  [_VOVDP_M_sharpness]        = { VDP_VIDEO_MIXER_FEATURE_SHARPNESS,   VO_CAP_SHARPNESS,          7, "mix_sharpness" },
+  [_VOVDP_I_temporal]         = { VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL, 0,                7, "deint_temporal" },
+  [_VOVDP_I_temporal_spatial] = { VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL_SPATIAL, 0,        7, "deint_temporal_spatial" },
+  [_VOVDP_I_inverse_telecine] = { VDP_VIDEO_MIXER_FEATURE_INVERSE_TELECINE, 0,                    7, "deint_inverse_telecine" },
+  [_VOVDP_I_no_chroma]        = { VDP_VIDEO_MIXER_ATTRIBUTE_SKIP_CHROMA_DEINTERLACE, 0,           8, "deint_no_chroma" },
+  [_VOVDP_A_background_color] = { VDP_VIDEO_MIXER_ATTRIBUTE_BACKGROUND_COLOR, 0,                  8, "attr_background_color" },
+  [_VOVDP_A_color_matrix]     = { VDP_VIDEO_MIXER_ATTRIBUTE_CSC_MATRIX, 0,                        8, "attr_color_matrix" },
+  [_VOVDP_LAST]               = { 0,                                   0,                         0, "" }
+};
+
+static const uint32_t _vdpau_required_features =
+  (1 << _VOVDP_V_yuv422) |
+  (1 << _VOVDP_V_yuv420) |
+  (1 << _VOVDP_V_yuy2) |
+  (1 << _VOVDP_V_yv12) |
+  (1 << _VOVDP_O_rgba) |
+  (1 << _VOVDP_O_rgba_soft) |
+  (1 << _VOVDP_O_yuv);
+
+static int _vdpau_feature_have (vdpau_driver_t *this, _vdpau_feature_t feature) {
+  return (this->features & (1 << feature)) ? 1 : 0;
+}
+
+static void _vdpau_feature_names (char *buf, size_t bsize, uint32_t features) {
+  char *p = buf, *e = buf + bsize;
+  uint32_t u, bit;
+
+  for (u = 0, bit = 1; u < 32; u++, bit <<= 1) {
+    if (features & bit)
+      p += snprintf (p, e - p, "%s ", vdpau_feature_list[u].name);
+  }
+  if (p > buf)
+    p--;
+  *p = 0;
+}
+
+static void _vdpau_feature_test (vdpau_driver_t *this) {
+  char buf[1024], *p = buf, *e = buf + sizeof (buf);
+  const _vdpau_features_t *f;
+  uint32_t res = 0, bit, mx, my;
+  VdpStatus st;
+  VdpBool ok;
+
+  for (bit = 1, f = vdpau_feature_list; f->func; bit <<= 1, f++) {
+    uint32_t ml = 0, mr = 0;
+    mx = my = 0;
+    ok = VDP_FALSE;
+    switch (f->func) {
+      case 1:
+        st = this->a.b.vdp_video_surface_query_capabilities (this->vdp_device, f->val1, &ok, &mx, &my);
+        break;
+      case 2:
+        st = this->a.b.vdp_video_surface_query_get_put_bits_ycbcr_capabilities (this->vdp_device, f->val1, f->val2, &ok);
+        break;
+      case 3:
+        st = this->a.b.vdp_output_surface_query_capabilities (this->vdp_device, f->val1, &ok, &mx, &my);
+        break;
+      case 4:
+        st = this->a.b.vdp_output_surface_query_get_put_bits_native_capabilities (this->vdp_device, f->val1, &ok);
+        break;
+      case 5:
+        st = this->a.b.vdp_output_surface_query_put_bits_ycbcr_capabilities (this->vdp_device, f->val1, f->val2, &ok);
+        break;
+      case 6:
+        st = this->a.b.vdp_decoder_query_capabilities (this->vdp_device, f->val1, &ok, &ml, &mr, &mx, &my);
+        break;
+      case 7:
+        st = this->a.b.vdp_video_mixer_query_feature_support (this->vdp_device, f->val1, &ok);
+        break;
+      case 8:
+        st = this->a.b.vdp_video_mixer_query_attribute_support (this->vdp_device, f->val1, &ok);
+        break;
+      default:
+        continue;
+    }
+    if (st != VDP_STATUS_OK) {
+      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": failed to test %s: %s.\n",
+        f->name, this->a.b.vdp_get_error_string (st));
+    } else if (ok != VDP_FALSE) {
+      res |= bit;
+      if ((f->func == 6) || (f->func == 7))
+        this->capabilities |= f->val2;
+      if (mx && my) {
+        p += snprintf (p, e - p, "%s(%ux%u) ", f->name, (unsigned int)mx, (unsigned int)my);
+      } else {
+        p += snprintf (p, e - p, "%s ", f->name);
+      }
+    }
+  }
+
+#ifdef VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1
+  for (mx = 0; mx < 9; mx++) {
+    ok = VDP_FALSE;
+    st = this->a.b.vdp_video_mixer_query_feature_support (this->vdp_device,
+      VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1 + mx, &ok);
+    if ((st != VDP_STATUS_OK) || (ok == VDP_FALSE))
+      break;
+  }
+  this->scaling_level_max = mx;
+  p += snprintf (p, e - p, "mix_scale_level_%u ", (unsigned int)mx);
+#endif
+
+  if (p > buf)
+    p--;
+  *p = 0;
+  xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": features available: %s.\n", buf);
+  this->features = res;
+}
+  
 static void vdpau_oslock_lock (vdpau_driver_t *this) {
   pthread_mutex_lock (&this->os_mutex);
 }
@@ -757,27 +921,33 @@ static void vdpau_overlay_end (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   for (i = 0; i < this->num_ovls; ++i) {
     vdpau_overlay_t *ovl = &this->overlays[i];
     vo_overlay_t *voovl = ovl->ovl;
+    int aw = ovl->width, ah = ovl->height;
+    uint32_t *pixmap;
 
     if (!ovl->use_dirty_rect) {
       vdpau_get_output_surface(this, ovl->width, ovl->height, &ovl->render_surface);
       lprintf("overlay[%d] get render surface %dx%d -> %d\n", i, ovl->width, ovl->height, (int)ovl->render_surface.surface);
     }
 
-    uint32_t *pixmap;
     if (voovl->rle) {
+      int pmsize;
       if (!voovl->rgb_clut || !voovl->hili_rgb_clut) {
         _x_overlay_clut_yuv2rgb (voovl, this->color_matrix);
       }
-      int pmsize = ovl->width * ovl->height;
+      aw = (aw + 31) & ~31;
+      ah = (ah + 31) & ~31;
+      pmsize = aw * ah;
       if (pmsize > this->ovl_pixmap_size) {
         this->ovl_pixmap_size = pmsize;
-        free (this->ovl_pixmap);
-        this->ovl_pixmap = calloc (pmsize, sizeof (uint32_t));
+        xine_free_aligned (this->ovl_pixmap);
+        this->ovl_pixmap = xine_mallocz_aligned (pmsize * sizeof (uint32_t));
+        xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": overlay argb buffer enlarged to %dx%d = %d.\n",
+          aw, ah, pmsize);
       }
       pixmap = this->ovl_pixmap;
       if (!pixmap)
         continue;
-      _x_overlay_to_argb32 (voovl, pixmap, ovl->width, "BGRA");
+      _x_overlay_to_argb32 (voovl, pixmap, aw, "BGRA");
     } else {
       pthread_mutex_lock(&voovl->argb_layer->mutex);
       pixmap = voovl->argb_layer->buffer;
@@ -797,7 +967,7 @@ static void vdpau_overlay_end (vo_driver_t *this_gen, vo_frame_t *frame_gen)
     }
 
     VdpStatus st;
-    uint32_t pitch = ovl->width * sizeof(uint32_t);
+    uint32_t pitch = aw * sizeof (uint32_t);
     const void * const ppixmap = pixmap;
     lprintf("overlay[%d] put %s %d,%d:%d,%d\n", i, ovl->use_dirty_rect ? "dirty argb": "argb", put_rect.x0, put_rect.y0, put_rect.x1, put_rect.y1);
     st = this->a.b.vdp_output_surface_put_bits(ovl->render_surface.surface, &ppixmap, &pitch, &put_rect);
@@ -1063,14 +1233,18 @@ static void vdpau_process_overlays (vdpau_driver_t *this)
                   this->ovl_dest_rect.x1 != ovl_rects[first_visible].x1 ||
                   this->ovl_dest_rect.y0 != ovl_rects[first_visible].y0 ||
                   this->ovl_dest_rect.y1 != ovl_rects[first_visible].y1) {
+    int aw = (this->ovl_src_rect.x1 + 31) & ~31;
+
     lprintf("overlay clear main render output surface %dx%d\n", this->ovl_src_rect.x1, this->ovl_src_rect.y1);
 
-    if (this->ovl_src_rect.x1 > (unsigned int)this->ovl_pixmap_size) {
-      this->ovl_pixmap_size = this->ovl_src_rect.x1;
-      free(this->ovl_pixmap);
-      this->ovl_pixmap = calloc(this->ovl_pixmap_size, sizeof(uint32_t));
+    if (aw > this->ovl_pixmap_size) {
+      this->ovl_pixmap_size = aw;
+      xine_free_aligned (this->ovl_pixmap);
+      this->ovl_pixmap = xine_mallocz_aligned (this->ovl_pixmap_size * sizeof (uint32_t));
+      xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": overlay argb buffer enlarged to %dx%d = %d.\n",
+        aw, 1, aw);
     } else {
-      memset(this->ovl_pixmap, 0, (this->ovl_src_rect.x1 * sizeof(uint32_t)));
+      memset (this->ovl_pixmap, 0, aw * sizeof (uint32_t));
     }
 
     uint32_t pitch = 0;
@@ -1095,7 +1269,8 @@ static void vdpau_process_overlays (vdpau_driver_t *this)
                       i, ovl_rects[i].x0, ovl_rects[i].y0, ovl_rects[i].x1, ovl_rects[i].y1, render_rect.x0, render_rect.y0, render_rect.x1, render_rect.y1);
 
       const VdpOutputSurfaceRenderBlendState *bs = (i > first_visible) ? &blend: NULL;
-      VdpStatus st = this->a.b.vdp_output_surface_render_output_surface (this->ovl_layer_surface, &render_rect, ovl->render_surface.surface, &ovl_src_rects[i], 0, bs, 0 );
+      VdpStatus st = this->a.b.vdp_output_surface_render_output_surface (this->ovl_layer_surface, &render_rect,
+        ovl->render_surface.surface, &ovl_src_rects[i], NULL, bs, 0 );
       VDPAU_IF_ERROR ("vdpau_process_overlays: vdp_output_surface_render_output_surface failed");
     }
   }
@@ -1476,7 +1651,7 @@ static int vdpau_redraw_needed (vo_driver_t *this_gen)
     _x_vo_scale_compute_output_size( &this->sc );
     return 1;
   }
-  return this->update_csc | this->update_s_n | this->prop_changed;
+  return this->prop_changed ? 1 : 0;
 }
 
 
@@ -1510,89 +1685,13 @@ static void vdpau_backup_frame (vdpau_driver_t *this, vdpau_frame_t *frame)
   this->back_frame[0] = frame;
 }
 
-
-static void vdpau_set_deinterlace (vdpau_driver_t *this)
-{
-  VdpVideoMixerFeature features[2];
-  VdpBool feature_enables[2];
-  int features_count = 0;
-  int deinterlace_method;
-  
-  if ( this->temporal_is_supported ) {
-    features[features_count] = VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL;
-    ++features_count;
-  }
-  if ( this->temporal_spatial_is_supported ) {
-    features[features_count] = VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL_SPATIAL;
-    ++features_count;
-  }
-
-  if ( !features_count )
-    return;
-
-  if ( this->deinterlace ) {
-    if ( this->video_mixer_width < 800 )
-      deinterlace_method = this->deinterlace_method_sd;
-    else
-      deinterlace_method = this->deinterlace_method_hd;
-  
-    switch ( this->deinterlacers_method[deinterlace_method] ) {
-      case DEINT_BOB:
-        feature_enables[0] = feature_enables[1] = 0;
-        lprintf(LOG_MODULE ": deinterlace: bob\n" );
-        break;
-      case DEINT_HALF_TEMPORAL:
-        feature_enables[0] = 1; feature_enables[1] = 0;
-        lprintf(LOG_MODULE ": deinterlace: half_temporal\n" );
-        break;
-      case DEINT_TEMPORAL:
-        feature_enables[0] = 1; feature_enables[1] = 0;
-        lprintf(LOG_MODULE ": deinterlace: temporal\n" );
-        break;
-      case DEINT_HALF_TEMPORAL_SPATIAL:
-        feature_enables[0] = feature_enables[1] = 1;
-        lprintf(LOG_MODULE ": deinterlace: half_temporal_spatial\n" );
-        break;
-      case DEINT_TEMPORAL_SPATIAL:
-        feature_enables[0] = feature_enables[1] = 1;
-        lprintf(LOG_MODULE ": deinterlace: temporal_spatial\n" );
-        break;
-    }
-  }
-  else {
-    feature_enables[0] = feature_enables[1] = 0;
-    lprintf(LOG_MODULE ": deinterlace: none\n" );
-  }
-
-  this->a.b.vdp_video_mixer_set_feature_enables( this->video_mixer, features_count, features, feature_enables );
-}
-
-
-static void vdpau_set_inverse_telecine (vdpau_driver_t *this)
-{
-  if ( !this->inverse_telecine_is_supported )
-    return;
-
-  VdpVideoMixerFeature features[] = { VDP_VIDEO_MIXER_FEATURE_INVERSE_TELECINE };
-  VdpBool feature_enables[1];
-  if ( this->deinterlace && this->enable_inverse_telecine )
-    feature_enables[0] = 1;
-  else
-    feature_enables[0] = 0;
-
-  this->a.b.vdp_video_mixer_set_feature_enables( this->video_mixer, 1, features, feature_enables );
-  this->a.b.vdp_video_mixer_get_feature_enables( this->video_mixer, 1, features, feature_enables );
-  lprintf(LOG_MODULE ": enabled features: inverse_telecine=%d\n", feature_enables[0] );
-}
-
-
 static void vdpau_update_deinterlace_method_sd( void *this_gen, xine_cfg_entry_t *entry )
 {
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
 
   this->deinterlace_method_sd = entry->num_value;
   lprintf(LOG_MODULE ": deinterlace_method_sd=%d\n", this->deinterlace_method_sd );
-  vdpau_set_deinterlace (this);
+  this->prop_changed |= _VOVDP_S_DEINT;
 }
 
 
@@ -1602,32 +1701,7 @@ static void vdpau_update_deinterlace_method_hd( void *this_gen, xine_cfg_entry_t
 
   this->deinterlace_method_hd = entry->num_value;
   lprintf(LOG_MODULE ": deinterlace_method_hd=%d\n", this->deinterlace_method_hd );
-  vdpau_set_deinterlace (this);
-}
-
-
-static void vdpau_set_scaling_level (vdpau_driver_t *this)
-{
-#ifdef VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1
-  int i;
-  VdpVideoMixerFeature features[9];
-  VdpBool feature_enables[9];
-  for ( i=0; i<this->scaling_level_max; ++i ) {
-    features[i] = VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1 + i;
-    feature_enables[i] = 0;
-  }
-  this->a.b.vdp_video_mixer_set_feature_enables( this->video_mixer, this->scaling_level_max, features, feature_enables );
-
-  if ( this->scaling_level_current ) {
-    features[0] = VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1 - 1 + this->scaling_level_current;
-    feature_enables[0] = 1;
-    this->a.b.vdp_video_mixer_set_feature_enables( this->video_mixer, 1, features, feature_enables );
-  }
-
-  lprintf(LOG_MODULE ": set_scaling_level=%d\n", this->scaling_level_current );
-#else
-  (void)this;
-#endif
+  this->prop_changed |= _VOVDP_S_DEINT;
 }
 
 
@@ -1637,7 +1711,7 @@ static void vdpau_update_scaling_level( void *this_gen, xine_cfg_entry_t *entry 
 
   this->scaling_level_current = entry->num_value;
   lprintf(LOG_MODULE ": scaling_quality=%d\n", this->scaling_level_current );
-  vdpau_set_scaling_level (this);
+  this->prop_changed |= _VOVDP_S_SCALE_LEVEL;
 }
 
 
@@ -1647,7 +1721,7 @@ static void vdpau_update_enable_inverse_telecine( void *this_gen, xine_cfg_entry
 
   this->enable_inverse_telecine = entry->num_value;
   lprintf(LOG_MODULE ": enable inverse_telecine=%d\n", this->enable_inverse_telecine );
-  vdpau_set_inverse_telecine (this);
+  this->prop_changed |= _VOVDP_S_INV_TELE;
 }
 
 
@@ -1659,58 +1733,123 @@ static void vdpau_honor_progressive_flag( void *this_gen, xine_cfg_entry_t *entr
   lprintf(LOG_MODULE ": honor_progressive=%d\n", this->honor_progressive );
 }
 
+static void vdpau_update_prop (vdpau_driver_t *this) {
+  VdpVideoMixerFeature mixer_features[20];
+  VdpBool mixer_feature_enables[20];
+  VdpVideoMixerAttribute mixer_attributes[8];
+  VdpColor bg;
+  float attribute_values[8];
+  void *attribute_ptrs[8];
+  uint32_t n_features = 0, n_values = 0;
+  VdpStatus st;
 
-static void vdpau_update_noise (vdpau_driver_t *this) {
-  if ( !this->noise_reduction_is_supported )
+  if (!(this->prop_changed &
+    (_VOVDP_S_BGCOLOR | _VOVDP_S_NOISE_RED | _VOVDP_S_SHARPNESS |
+    _VOVDP_S_SCALE_LEVEL | _VOVDP_S_DEINT | _VOVDP_S_NO_CHROMA | _VOVDP_S_INV_TELE)))
     return;
 
-  float value = this->noise / 100.0;
-  if ((value == 0) || ((this->sd_only_properties & 1) && (this->video_mixer_width >= 800))) {
-    VdpVideoMixerFeature features[] = { VDP_VIDEO_MIXER_FEATURE_NOISE_REDUCTION };
-    VdpBool feature_enables[] = { 0 };
-    this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer, 1, features, feature_enables);
-    lprintf(LOG_MODULE ": disable noise reduction.\n" );
-    return;
-  }
-  else {
-    VdpVideoMixerFeature features[] = { VDP_VIDEO_MIXER_FEATURE_NOISE_REDUCTION };
-    VdpBool feature_enables[] = { 1 };
-    this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer, 1, features, feature_enables);
-    lprintf(LOG_MODULE ": enable noise reduction.\n" );
+  if ((this->prop_changed & _VOVDP_S_BGCOLOR) && _vdpau_feature_have (this, _VOVDP_A_background_color)) {
+    mixer_attributes[n_values] = VDP_VIDEO_MIXER_ATTRIBUTE_BACKGROUND_COLOR;
+    bg.red = (this->background >> 16) / 255.f;
+    bg.green = ((this->background >> 8) & 0xff) / 255.f;
+    bg.blue = (this->background & 0xff) / 255.f;
+    bg.alpha = 1;
+    attribute_ptrs[n_values] = &bg;
+    n_values++;
   }
 
-  const VdpVideoMixerAttribute attributes [] = { VDP_VIDEO_MIXER_ATTRIBUTE_NOISE_REDUCTION_LEVEL };
-  const void * const attribute_values[] = { &value };
-  VdpStatus st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer, 1, attributes, attribute_values);
-  VDPAU_IF_ERROR ("can't set noise reduction level !!");
+  if ((this->prop_changed & _VOVDP_S_NOISE_RED) && _vdpau_feature_have (this, _VOVDP_M_noise_reduction)) {
+    mixer_features[n_features] = VDP_VIDEO_MIXER_FEATURE_NOISE_REDUCTION;
+    mixer_feature_enables[n_features] =
+      ((this->noise == 0) || ((this->sd_only_properties & 1) && (this->video_mixer_width >= 800))) ?
+      VDP_FALSE : VDP_TRUE;
+    n_features++;
+    mixer_attributes[n_values] = VDP_VIDEO_MIXER_ATTRIBUTE_NOISE_REDUCTION_LEVEL;
+    attribute_values[n_values] = this->noise / 100.0;
+    attribute_ptrs[n_values] = attribute_values + n_features;
+    n_values++;
+  }
+
+  if ((this->prop_changed & _VOVDP_S_SHARPNESS) && _vdpau_feature_have (this, _VOVDP_M_sharpness)) {
+    mixer_features[n_features] = VDP_VIDEO_MIXER_FEATURE_SHARPNESS;
+    mixer_feature_enables[n_features] =
+      ((this->sharpness == 0) || ((this->sd_only_properties & 2) && (this->video_mixer_width >= 800))) ?
+      VDP_FALSE : VDP_TRUE;
+    n_features++;
+    mixer_attributes[n_values] = VDP_VIDEO_MIXER_ATTRIBUTE_SHARPNESS_LEVEL;
+    attribute_values[n_values] = this->sharpness / 100.0;
+    attribute_ptrs[n_values] = attribute_values + n_values;
+    n_values++;
+  }
+
+#ifdef VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1
+  if (this->prop_changed & _VOVDP_S_SCALE_LEVEL) {
+    int l;
+    for (l = 0; l < this->scaling_level_max; l++) {
+      mixer_features[n_features + l] = VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1 + l;
+      mixer_feature_enables[n_features + l] = VDP_FALSE;
+    }
+    if (this->scaling_level_current > 0)
+      mixer_feature_enables[n_features + this->scaling_level_current - 1] = VDP_TRUE;
+    n_features += this->scaling_level_max;
+  }
+#endif
+
+  if (this->prop_changed & _VOVDP_S_DEINT) {
+    static const uint8_t e[DEINT_LAST][2] = {
+      [DEINT_NONE]                  = {0, 0},
+      [DEINT_BOB]                   = {0, 0},
+      [DEINT_HALF_TEMPORAL]         = {1, 0},
+      [DEINT_HALF_TEMPORAL_SPATIAL] = {1, 1},
+      [DEINT_TEMPORAL]              = {1, 0},
+      [DEINT_TEMPORAL_SPATIAL]      = {1, 1}
+    };
+    int deinterlace_method;
+    if (this->deinterlace) {
+      deinterlace_method = (this->video_mixer_width < 800) ? this->deinterlace_method_sd : this->deinterlace_method_hd;
+      deinterlace_method = this->deinterlacers_method[deinterlace_method];
+      if ((deinterlace_method < 0) || (deinterlace_method >= DEINT_LAST))
+        deinterlace_method = DEINT_BOB;
+    } else {
+      deinterlace_method = DEINT_NONE;
+    }
+    if (_vdpau_feature_have (this, _VOVDP_I_temporal)) {
+      mixer_features[n_features] = VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL;
+      mixer_feature_enables[n_features] = e[deinterlace_method][0] ? VDP_TRUE : VDP_FALSE;
+      n_features++;
+    }
+    if (_vdpau_feature_have (this, _VOVDP_I_temporal_spatial)) {
+      mixer_features[n_features] = VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL_SPATIAL;
+      mixer_feature_enables[n_features] = e[deinterlace_method][1] ? VDP_TRUE : VDP_FALSE;
+      n_features++;
+    }
+  }
+
+  if ((this->prop_changed & _VOVDP_S_NO_CHROMA) && _vdpau_feature_have (this, _VOVDP_I_no_chroma)) {
+    mixer_attributes[n_values] = VDP_VIDEO_MIXER_ATTRIBUTE_SKIP_CHROMA_DEINTERLACE;
+    attribute_ptrs[n_values] = &this->skip_chroma;
+    n_values++;
+  }
+
+  if ((this->prop_changed & (_VOVDP_S_DEINT | _VOVDP_S_INV_TELE)) && _vdpau_feature_have (this, _VOVDP_I_inverse_telecine)) {
+    mixer_features[n_features] = VDP_VIDEO_MIXER_FEATURE_INVERSE_TELECINE;
+    mixer_feature_enables[n_features] = (this->deinterlace && this->enable_inverse_telecine) ? VDP_TRUE : VDP_FALSE;
+    n_features++;
+  }
+
+  if (n_features > 0) {
+    this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer,
+      n_features, mixer_features, mixer_feature_enables);
+  }
+  if (n_values > 0) {
+    st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer,
+      n_values, mixer_attributes, (const void * const)attribute_ptrs);
+    VDPAU_IF_ERROR ("can't set mixer props !!");
+  }
+  this->prop_changed &=
+    ~(_VOVDP_S_BGCOLOR | _VOVDP_S_NOISE_RED | _VOVDP_S_SHARPNESS |
+    _VOVDP_S_SCALE_LEVEL | _VOVDP_S_DEINT | _VOVDP_S_NO_CHROMA | _VOVDP_S_INV_TELE);
 }
-
-
-static void vdpau_update_sharpness (vdpau_driver_t *this) {
-  if (!this->sharpness_is_supported)
-    return;
-
-  float value = this->sharpness / 100.0;
-  if ((value == 0) || ((this->sd_only_properties >= 2) && (this->video_mixer_width >= 800))) {
-    VdpVideoMixerFeature features[] = { VDP_VIDEO_MIXER_FEATURE_SHARPNESS  };
-    VdpBool feature_enables[] = { 0 };
-    this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer, 1, features, feature_enables);
-    lprintf(LOG_MODULE ": disable sharpness.\n" );
-    return;
-  }
-  else {
-    VdpVideoMixerFeature features[] = { VDP_VIDEO_MIXER_FEATURE_SHARPNESS  };
-    VdpBool feature_enables[] = { 1 };
-    this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer, 1, features, feature_enables);
-    lprintf(LOG_MODULE ": enable sharpness.\n" );
-  }
-
-  const VdpVideoMixerAttribute attributes [] = { VDP_VIDEO_MIXER_ATTRIBUTE_SHARPNESS_LEVEL };
-  const void * const attribute_values[] = { &value };
-  VdpStatus st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer, 1, attributes, attribute_values);
-  VDPAU_IF_ERROR ("can't set sharpness level !!");
-}
-
 
 static void vdpau_update_sd_only_properties( void *this_gen, xine_cfg_entry_t *entry )
 {
@@ -1718,8 +1857,7 @@ static void vdpau_update_sd_only_properties( void *this_gen, xine_cfg_entry_t *e
 
   this->sd_only_properties = entry->num_value;
   lprintf( LOG_MODULE ": enable sd only noise=%d, sd only sharpness %d\n", ((this->sd_only_properties & 1) != 0), (this->sd_only_properties >= 2) );
-  vdpau_update_noise(this);
-  vdpau_update_sharpness(this);
+  this->prop_changed |= _VOVDP_S_NOISE_RED | _VOVDP_S_SHARPNESS;
 }
 
 
@@ -1728,7 +1866,8 @@ static void vdpau_update_csc_matrix (vdpau_driver_t *this, vdpau_frame_t *frame)
 
   color_matrix = cm_from_frame (&frame->vo_frame);
 
-  if ( this->update_csc || this->color_matrix != color_matrix ) {
+  if ((this->prop_changed & (_VOVDP_S_HUE | _VOVDP_S_SATURATION | _VOVDP_S_CONTRAST | _VOVDP_S_BRIGHTNESS | _VOVDP_S_CSC))
+    || (this->color_matrix != color_matrix)) {
     VdpStatus st;
     float matrix[12];
     float hue = (float)this->hue * M_PI / 128.0;
@@ -1739,7 +1878,7 @@ static void vdpau_update_csc_matrix (vdpau_driver_t *this, vdpau_frame_t *frame)
     cm_fill_matrix(matrix, color_matrix, hue, saturation, contrast, brightness);
 
     this->color_matrix = color_matrix;
-    this->update_csc = 0;
+    this->prop_changed &= ~(_VOVDP_S_HUE | _VOVDP_S_SATURATION | _VOVDP_S_CONTRAST | _VOVDP_S_BRIGHTNESS | _VOVDP_S_CSC);
 
     VdpCSCMatrix _matrix = {{matrix[0], matrix[1], matrix[2], matrix[3]},
                             {matrix[4], matrix[5], matrix[6], matrix[7]},
@@ -1754,41 +1893,11 @@ static void vdpau_update_csc_matrix (vdpau_driver_t *this, vdpau_frame_t *frame)
   }
 }
 
-
-static void vdpau_update_skip_chroma (vdpau_driver_t *this) {
-  if (!this->skip_chroma_is_supported)
-    return;
-
-  const VdpVideoMixerAttribute attributes [] = { VDP_VIDEO_MIXER_ATTRIBUTE_SKIP_CHROMA_DEINTERLACE };
-  const void* attribute_values[] = { &(this->skip_chroma) };
-  VdpStatus st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer, 1, attributes, attribute_values);
-  if ( st != VDP_STATUS_OK )
-    VDPAU_ERROR ("can't set skip_chroma !!");
-  else
-    lprintf (LOG_MODULE ": skip_chroma = %d\n", this->skip_chroma);
-}
-
-
 static void vdpau_set_skip_chroma( void *this_gen, xine_cfg_entry_t *entry )
 {
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
   this->skip_chroma = entry->num_value;
-  vdpau_update_skip_chroma( this );
-}
-
-
-static void vdpau_update_background (vdpau_driver_t *this) {
-  if (!this->background_is_supported)
-    return;
-
-  VdpVideoMixerAttribute attributes [] = { VDP_VIDEO_MIXER_ATTRIBUTE_BACKGROUND_COLOR };
-  const VdpColor bg = { (this->background >> 16) / 255.f, ((this->background >> 8) & 0xff) / 255.f, (this->background & 0xff) / 255.f, 1 };
-  const void* attribute_values[] = { &bg };
-  VdpStatus st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer, 1, attributes, attribute_values);
-  if ( st != VDP_STATUS_OK )
-    VDPAU_ERROR ("can't set background_color !!");
-  else
-    lprintf (LOG_MODULE ": background_color = %d\n", this->background);
+  this->prop_changed |= _VOVDP_S_NO_CHROMA;
 }
 
 
@@ -1797,7 +1906,7 @@ static void vdpau_set_background( void *this_gen, xine_cfg_entry_t *entry )
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
   entry->num_value &= 0xffffff;
   this->background = entry->num_value;
-  vdpau_update_background( this );
+  this->prop_changed |= _VOVDP_S_BGCOLOR;
 }
 
 
@@ -1928,15 +2037,15 @@ static VdpStatus vdpau_new_video_mixer (vdpau_driver_t *this) {
 
   VdpVideoMixerFeature features[15];
   int features_count = 0;
-  if (this->noise_reduction_is_supported)
+  if (_vdpau_feature_have (this, _VOVDP_M_noise_reduction))
     features[features_count++] = VDP_VIDEO_MIXER_FEATURE_NOISE_REDUCTION;
-  if (this->sharpness_is_supported)
+  if (_vdpau_feature_have (this, _VOVDP_M_sharpness))
     features[features_count++] = VDP_VIDEO_MIXER_FEATURE_SHARPNESS;
-  if (this->temporal_is_supported)
+  if (_vdpau_feature_have (this, _VOVDP_I_temporal))
     features[features_count++] = VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL;
-  if (this->temporal_spatial_is_supported)
+  if (_vdpau_feature_have (this, _VOVDP_I_temporal_spatial))
     features[features_count++] = VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL_SPATIAL;
-  if (this->inverse_telecine_is_supported)
+  if (_vdpau_feature_have (this, _VOVDP_I_inverse_telecine))
     features[features_count++] = VDP_VIDEO_MIXER_FEATURE_INVERSE_TELECINE;
 #ifdef VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1
   {
@@ -2063,15 +2172,7 @@ static void vdpau_reinit (vdpau_driver_t *this)
     VDPAU_BAIL_REINIT ("Can't create video mixer !!");
   }
 
-  vdpau_set_deinterlace (this);
-  vdpau_set_scaling_level (this);
-  vdpau_set_inverse_telecine (this);
-  vdpau_update_noise( this );
-  vdpau_update_sharpness( this );
-  this->update_s_n = 1;
-  this->update_csc = 1;
-  vdpau_update_skip_chroma( this );
-  vdpau_update_background( this );
+  this->prop_changed = _VOVDP_S_ALL;
 
   this->a.b.vdp_preemption_callback_register (this->vdp_device, &vdp_preemption_callback, (void*)this);
 
@@ -2165,6 +2266,9 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
     return;
   }
 
+  vdpau_update_csc_matrix (this, frame);
+  vdpau_update_prop (this);
+
   if ( (mix_w != this->video_mixer_width) || (mix_h != this->video_mixer_height) || (chroma != this->video_mixer_chroma)) {
     vdpau_release_back_frames (this); /* empty past frames array */
     lprintf(LOG_MODULE ": recreate mixer to match frames: width=%d, height=%d, chroma=%d\n", mix_w, mix_h, chroma);
@@ -2177,18 +2281,8 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
     this->video_mixer_height = mix_h;
     vdpau_new_video_mixer (this);
 
-    vdpau_set_deinterlace (this);
-    vdpau_set_scaling_level (this);
-    vdpau_set_inverse_telecine (this);
-    vdpau_update_noise( this );
-    vdpau_update_sharpness( this );
-    this->update_csc = 1;
-    vdpau_update_skip_chroma( this );
-    vdpau_update_background( this );
+    this->prop_changed = _VOVDP_S_ALL;
   }
-
-  vdpau_update_csc_matrix (this, frame);
-  this->update_s_n = 0;
 
   if (this->ovl_changed || redraw_needed)
     vdpau_process_overlays(this);
@@ -2426,7 +2520,7 @@ static int vdpau_set_property (vo_driver_t *this_gen, int property, int value)
       break;
     case VO_PROP_INTERLACED:
       this->deinterlace = value;
-      vdpau_set_deinterlace (this);
+      this->prop_changed |= _VOVDP_S_DEINT;
       break;
     case VO_PROP_ZOOM_X:
       if ((value >= XINE_VO_ZOOM_MIN) && (value <= XINE_VO_ZOOM_MAX)) {
@@ -2450,15 +2544,33 @@ static int vdpau_set_property (vo_driver_t *this_gen, int property, int value)
       this->sc.user_ratio = value;
       this->sc.force_redraw = 1;    /* trigger re-calc of output size */
       break;
-    case VO_PROP_HUE: this->hue = value; this->update_csc = 1; break;
-    case VO_PROP_SATURATION: this->saturation = value; this->update_csc = 1; break;
-    case VO_PROP_CONTRAST: this->contrast = value; this->update_csc = 1; break;
-    case VO_PROP_BRIGHTNESS: this->brightness = value; this->update_csc = 1; break;
-    case VO_PROP_SHARPNESS: this->sharpness = value; vdpau_update_sharpness (this); this->update_s_n = 1; break;
-    case VO_PROP_NOISE_REDUCTION: this->noise = value; vdpau_update_noise (this); this->update_s_n = 1; break;
+    case VO_PROP_HUE:
+      this->hue = value;
+      this->prop_changed |= _VOVDP_S_HUE;
+      break;
+    case VO_PROP_SATURATION:
+      this->saturation = value;
+      this->prop_changed |= _VOVDP_S_SATURATION;
+      break;
+    case VO_PROP_CONTRAST:
+      this->contrast = value;
+      this->prop_changed |= _VOVDP_S_CONTRAST;
+      break;
+    case VO_PROP_BRIGHTNESS:
+      this->brightness = value;
+      this->prop_changed |= _VOVDP_S_BRIGHTNESS;
+      break;
+    case VO_PROP_SHARPNESS:
+      this->sharpness = value;
+      this->prop_changed |= _VOVDP_S_SHARPNESS;
+      break;
+    case VO_PROP_NOISE_REDUCTION:
+      this->noise = value;
+      this->prop_changed |= _VOVDP_S_NOISE_RED;
+      break;
     case VO_PROP_TRANSFORM:
       value &= XINE_VO_TRANSFORM_FLIP_H | XINE_VO_TRANSFORM_FLIP_V;
-      this->prop_changed |= value ^ this->transform;
+        this->prop_changed |= (value ^ this->transform) ? _VOVDP_S_TRANSFORM : 0;
       this->transform = value;
       break;
   }
@@ -2744,7 +2856,7 @@ static void vdpau_dispose (vo_driver_t *this_gen)
   pthread_mutex_destroy(&this->grab_lock);
   pthread_cond_destroy(&this->grab_cond);
   pthread_mutex_destroy(&this->drawable_lock);
-  free(this->ovl_pixmap);
+  xine_free_aligned (this->ovl_pixmap);
   free (this);
 }
 
@@ -2849,13 +2961,16 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   this->vdp_device_destroy = NULL;
   */
 #ifndef HAVE_ZERO_SAFE_MEM
-  this->sharpness_is_supported = 0;
-  this->noise_reduction_is_supported = 0;
-  this->temporal_is_supported = 0;
-  this->temporal_spatial_is_supported = 0;
-  this->inverse_telecine_is_supported = 0;
-  this->skip_chroma_is_supported = 0;
-  this->background_is_supported = 0;
+  for (i = 0; i < NUM_FRAMES_BACK; i++)
+    this->back_frame[i] = NULL;
+  this->pending_grab_request = NULL;
+  this->allocated_surfaces = 0;
+  this->noise = 0;
+  this->deinterlace = 0;
+
+  this->hue = 0;
+  this->brightness = 0;
+  this->sharpness = 0;
   this->scaling_level_max = 0;
   this->scaling_level_current = 0;
 
@@ -2869,18 +2984,30 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   this->ovl_src_rect.x0 = 0;
   this->ovl_src_rect.y0 = 0;
 #endif
+  this->saturation = 128;
+  this->contrast = 128;
+  this->color_matrix = 10;
+
+  this->vdp_runtime_nr = 1;
+
   this->ovl_layer_surface = VDP_INVALID_HANDLE;
   this->ovl_main_render_surface.surface = VDP_INVALID_HANDLE;
 
+  this->capabilities =
+    VO_CAP_YV12 | VO_CAP_YUY2 | VO_CAP_COLOR_MATRIX | VO_CAP_FULLRANGE |
+    VO_CAP_CROP | VO_CAP_UNSCALED_OVERLAY | VO_CAP_CUSTOM_EXTENT_OVERLAY |
+    VO_CAP_ARGB_LAYER_OVERLAY | VO_CAP_VIDEO_WINDOW_OVERLAY |
+    VO_CAP_HUE | VO_CAP_SATURATION | VO_CAP_CONTRAST | VO_CAP_BRIGHTNESS;
+
   {
-    uint32_t tmp;
+    uint32_t tmp = 0;
     this->a.b.vdp_get_api_version (&tmp);
-    xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": vdpau API version : %d\n", tmp);
+    xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": API version %u\n", (unsigned int)tmp);
   }
   {
     const char *s;
     st = this->a.b.vdp_get_information_string (&s);
-    xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": vdpau implementation description : %s\n", s);
+    xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": implementation: %s\n", s);
   }
 #define VDPAU_INIT_BAIL(text) \
   if (st != VDP_STATUS_OK) { \
@@ -2888,72 +3015,15 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     this->vo_driver.dispose (&this->vo_driver); \
     return NULL; \
   }
+
+  _vdpau_feature_test (this);
   {
-    VdpBool ok;
-    uint32_t max_surface_width, max_surface_height;
-
-    st = this->a.b.vdp_video_surface_query_capabilities (this->vdp_device,
-      VDP_CHROMA_TYPE_422, &ok, &max_surface_width, &max_surface_height);
-    VDPAU_INIT_BAIL ("Failed to check vdpau chroma type 4:2:2 capability");
-    if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": VideoSurface doesn't support chroma type 4:2:2, sorry.\n");
-      vdpau_dispose (&this->vo_driver);
-      return NULL;
-    }
-    xprintf (class->xine, XINE_VERBOSITY_DEBUG,
-      LOG_MODULE ": maximum video surface size for chroma type 4:2:2 is %dx%d.\n",(int)max_surface_width, (int)max_surface_height);
-
-    st = this->a.b.vdp_video_surface_query_capabilities (this->vdp_device,
-      VDP_CHROMA_TYPE_420, &ok, &max_surface_width, &max_surface_height);
-    VDPAU_INIT_BAIL ("Failed to check vdpau chroma type 4:2:0 capability");
-    if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": VideoSurface doesn't support chroma type 4:2:0, sorry.\n");
-      vdpau_dispose (&this->vo_driver);
-      return NULL;
-    }
-    xprintf (class->xine, XINE_VERBOSITY_DEBUG,
-      LOG_MODULE ": maximum video surface size for chroma type 4:2:0 is %dx%d\n", (int)max_surface_width, (int)max_surface_height);
-
-    st = this->a.b.vdp_video_surface_query_get_put_bits_ycbcr_capabilities (this->vdp_device,
-      VDP_CHROMA_TYPE_422, VDP_YCBCR_FORMAT_YUYV, &ok);
-    VDPAU_INIT_BAIL ("Failed to check vdpau yuy2 capability");
-    if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": VideoSurface doesn't support yuy2, sorry.\n");
-      vdpau_dispose (&this->vo_driver);
-      return NULL;
-    }
-
-    st = this->a.b.vdp_video_surface_query_get_put_bits_ycbcr_capabilities (this->vdp_device,
-      VDP_CHROMA_TYPE_420, VDP_YCBCR_FORMAT_YV12, &ok);
-    VDPAU_INIT_BAIL ("Failed to check vdpau yv12 capability");
-    if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": VideoSurface doesn't support yv12, sorry.\n");
-      vdpau_dispose (&this->vo_driver);
-      return NULL;
-    }
-
-    st = this->a.b.vdp_output_surface_query_capabilities (this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, &ok, &max_surface_width, &max_surface_height);
-    VDPAU_INIT_BAIL ("Failed to check vdpau rgba capability");
-    if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": OutputSurface doesn't support rgba, sorry.\n");
-      vdpau_dispose (&this->vo_driver);
-      return NULL;
-    }
-    xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": maximum output surface size is %dx%d\n", (int)max_surface_width, (int)max_surface_height);
-
-    st = this->a.b.vdp_output_surface_query_get_put_bits_native_capabilities (this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, &ok);
-    VDPAU_INIT_BAIL ("Failed to check vdpau get/put bits native capability");
-    if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": OutputSurface doesn't support get/put bits native, sorry.\n");
-      vdpau_dispose (&this->vo_driver);
-      return NULL;
-    }
-
-    st = this->a.b.vdp_output_surface_query_put_bits_ycbcr_capabilities (this->vdp_device, VDP_RGBA_FORMAT_B8G8R8A8, VDP_YCBCR_FORMAT_V8U8Y8A8, &ok);
-    VDPAU_INIT_BAIL ("Failed to check vdpau put bits ycbcr capability");
-    if (!ok) {
-      xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": OutputSurface doesn't support put bits ycbcr, sorry.\n");
-      vdpau_dispose (&this->vo_driver);
+    uint32_t missing = (~this->features) & _vdpau_required_features;
+    if (missing) {
+      char buf[1024];
+      _vdpau_feature_names (buf, sizeof (buf), missing);
+      xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": features required but missing: %s.\n", buf);
+      this->vo_driver.dispose (&this->vo_driver);
       return NULL;
     }
   }
@@ -2981,15 +3051,18 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   st = vdpau_video_surf_new (this, &this->soft_surface);
   VDPAU_INIT_BAIL ("Can't create video surface !!");
 
-  this->output_surface_buffer_size = config->register_num (config, "video.output.vdpau_output_surface_buffer_size", 10, /* default */
-       _("maximum number of output surfaces buffered for reuse"),
-       _("The maximum number of video output surfaces buffered for reuse"),
-      20, NULL, this);
+  this->output_surface_buffer_size = config->register_num (config,
+    "video.output.vdpau_output_surface_buffer_size", 10, /* default */
+    _("maximum number of output surfaces buffered for reuse"),
+    _("The maximum number of video output surfaces buffered for reuse"),
+    20, NULL, this);
   if (this->output_surface_buffer_size < 2)
     this->output_surface_buffer_size = 2;
   if (this->output_surface_buffer_size > NOUTPUTSURFACEBUFFER)
     this->output_surface_buffer_size = NOUTPUTSURFACEBUFFER;
-  xprintf(class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": hold a maximum of %d video output surfaces for reuse\n", this->output_surface_buffer_size);
+  xprintf (class->xine, XINE_VERBOSITY_LOG,
+    LOG_MODULE ": hold a maximum of %d video output surfaces for reuse\n",
+    this->output_surface_buffer_size);
 
   this->num_big_output_surfaces_created = 0;
   for (i = 0; i < this->output_surface_buffer_size; ++i)
@@ -2997,16 +3070,19 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
 
   vdpau_update_display_dimension(this);
 
-  this->queue_user_length = config->register_num (config, "video.output.vdpau_display_queue_length", 3, /* default */
-       _("default length of display queue"),
-       _("The default number of video output surfaces to create for the display queue"),
-      20, NULL, this);
+  this->queue_user_length = config->register_num (config,
+    "video.output.vdpau_display_queue_length", 3, /* default */
+    _("default length of display queue"),
+    _("The default number of video output surfaces to create for the display queue"),
+    20, NULL, this);
   if (this->queue_user_length < 2)
     this->queue_user_length = 2;
   if (this->queue_user_length > NOUTPUTSURFACE)
     this->queue_user_length = NOUTPUTSURFACE;
   this->queue_length = this->queue_user_length;
-  xprintf(class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": using %d output surfaces of size %dx%d for display queue\n", this->queue_length, this->display_width, this->display_height);
+  xprintf (class->xine, XINE_VERBOSITY_LOG,
+    LOG_MODULE ": using %d output surfaces of size %dx%d for display queue\n",
+    this->queue_length, this->display_width, this->display_height);
 
   DO_LOCKDISPLAY (this);
   this->current_output_surface = 0;
@@ -3024,54 +3100,33 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     VDPAU_INIT_BAIL ("Can't create output surface !!");
   }
 
-#ifdef VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1
-  for (i = 0; i < 9; i++) {
-    VdpBool hqscaling = 0;
-    st = this->a.b.vdp_video_mixer_query_feature_support (this->vdp_device,
-      VDP_VIDEO_MIXER_FEATURE_HIGH_QUALITY_SCALING_L1 + i, &hqscaling);
-    if ((st != VDP_STATUS_OK) || !hqscaling)
-      break;
-  }
-  this->scaling_level_max = i;
-#endif
-
   {
     char deinterlacers_description[1024], *q = deinterlacers_description, *e = deinterlacers_description + 1024;
     int deint_count = 0, deint_default = 0;
-
-    this->a.b.vdp_video_mixer_query_feature_support (this->vdp_device,
-      VDP_VIDEO_MIXER_FEATURE_NOISE_REDUCTION, &this->noise_reduction_is_supported);
-
-    this->a.b.vdp_video_mixer_query_feature_support (this->vdp_device,
-      VDP_VIDEO_MIXER_FEATURE_SHARPNESS, &this->sharpness_is_supported);
 
     this->deinterlacers_name[deint_count] = vdpau_deinterlacer_name[0];
     this->deinterlacers_method[deint_count++] = DEINT_BOB;
     q += strlcpy (q, vdpau_deinterlacer_description[0], e - q);
 
-    this->a.b.vdp_video_mixer_query_feature_support (this->vdp_device,
-      VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL, &this->temporal_is_supported);
-    if (this->temporal_is_supported) {
+    if (_vdpau_feature_have (this, _VOVDP_I_temporal)) {
       this->deinterlacers_name[deint_count] = vdpau_deinterlacer_name[1];
       this->deinterlacers_method[deint_count++] = DEINT_HALF_TEMPORAL;
       q += strlcpy (q, vdpau_deinterlacer_description[1], e - q);
     }
 
-    this->a.b.vdp_video_mixer_query_feature_support (this->vdp_device,
-      VDP_VIDEO_MIXER_FEATURE_DEINTERLACE_TEMPORAL_SPATIAL, &this->temporal_spatial_is_supported);
-    if (this->temporal_spatial_is_supported) {
+    if (_vdpau_feature_have (this, _VOVDP_I_temporal_spatial)) {
       this->deinterlacers_name[deint_count] = vdpau_deinterlacer_name[2];
       this->deinterlacers_method[deint_count++] = DEINT_HALF_TEMPORAL_SPATIAL;
       q += strlcpy (q, vdpau_deinterlacer_description[2], e - q);
     }
 
-    if (this->temporal_is_supported) {
+    if (_vdpau_feature_have (this, _VOVDP_I_temporal)) {
       this->deinterlacers_name[deint_count] = vdpau_deinterlacer_name[3];
       this->deinterlacers_method[deint_count] = DEINT_TEMPORAL;
       q += strlcpy (q, vdpau_deinterlacer_description[3], e - q);
       deint_default = deint_count++;
     }
-    if (this->temporal_spatial_is_supported) {
+    if (_vdpau_feature_have (this, _VOVDP_I_temporal_spatial)) {
       this->deinterlacers_name[deint_count] = vdpau_deinterlacer_name[4];
       this->deinterlacers_method[deint_count++] = DEINT_TEMPORAL_SPATIAL;
       q += strlcpy (q, vdpau_deinterlacer_description[4], e - q);
@@ -3080,28 +3135,21 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     *q = 0;
     this->deinterlacers_name[deint_count] = NULL;
 
-    this->a.b.vdp_video_mixer_query_feature_support (this->vdp_device,
-      VDP_VIDEO_MIXER_FEATURE_INVERSE_TELECINE, &this->inverse_telecine_is_supported);
-
-    this->a.b.vdp_video_mixer_query_attribute_support (this->vdp_device,
-      VDP_VIDEO_MIXER_ATTRIBUTE_SKIP_CHROMA_DEINTERLACE, &this->skip_chroma_is_supported);
-
-    this->a.b.vdp_video_mixer_query_attribute_support (this->vdp_device,
-      VDP_VIDEO_MIXER_ATTRIBUTE_BACKGROUND_COLOR, &this->background_is_supported);
-
     this->video_mixer_chroma = this->soft_surface.chroma;
     this->video_mixer_width = this->soft_surface.width;
     this->video_mixer_height = this->soft_surface.height;
     st = vdpau_new_video_mixer (this);
     VDPAU_INIT_BAIL ("Can't create video mixer !!");
 
-    this->deinterlace_method_hd = config->register_enum (config, "video.output.vdpau_hd_deinterlace_method",
+    this->deinterlace_method_hd = config->register_enum (config,
+      "video.output.vdpau_hd_deinterlace_method",
       deint_default, (char **)this->deinterlacers_name,
       _("vdpau: HD deinterlace method"),
       deinterlacers_description,
       10, vdpau_update_deinterlace_method_hd, this);
 
-    this->deinterlace_method_sd = config->register_enum (config, "video.output.vdpau_sd_deinterlace_method",
+    this->deinterlace_method_sd = config->register_enum (config,
+      "video.output.vdpau_sd_deinterlace_method",
       deint_default, (char **)this->deinterlacers_name,
       _("vdpau: SD deinterlace method"),
       deinterlacers_description,
@@ -3109,37 +3157,38 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   }
 
   if (this->scaling_level_max)
-    this->scaling_level_current = config->register_range (config, "video.output.vdpau_scaling_quality",
+    this->scaling_level_current = config->register_range (config,
+      "video.output.vdpau_scaling_quality",
       0, 0, this->scaling_level_max,
       _("vdpau: Scaling Quality"),
       _("Scaling Quality Level"),
       10, vdpau_update_scaling_level, this);
 
-  if (this->inverse_telecine_is_supported)
-    this->enable_inverse_telecine = config->register_bool (config, "video.output.vdpau_enable_inverse_telecine",
-      1,
+  if (_vdpau_feature_have (this, _VOVDP_I_inverse_telecine))
+    this->enable_inverse_telecine = config->register_bool (config,
+      "video.output.vdpau_enable_inverse_telecine", 1,
       _("vdpau: Try to recreate progressive frames from pulldown material"),
       _("Enable this to detect bad-flagged progressive content to which\n"
         "a 2:2 or 3:2 pulldown was applied.\n\n"),
       10, vdpau_update_enable_inverse_telecine, this);
 
-  this->honor_progressive = config->register_bool (config, "video.output.vdpau_honor_progressive",
-    0,
+  this->honor_progressive = config->register_bool (config,
+    "video.output.vdpau_honor_progressive", 0,
     _("vdpau: disable deinterlacing when progressive_frame flag is set"),
     _("Set to true if you want to trust the progressive_frame stream's flag.\n"
       "This flag is not always reliable.\n\n"),
     10, vdpau_honor_progressive_flag, this);
 
-  if (this->skip_chroma_is_supported)
-    this->skip_chroma = config->register_bool (config, "video.output.vdpau_skip_chroma_deinterlace",
-      0,
+  if (_vdpau_feature_have (this, _VOVDP_I_no_chroma))
+    this->skip_chroma = config->register_bool (config,
+      "video.output.vdpau_skip_chroma_deinterlace", 0,
       _("vdpau: disable advanced deinterlacers chroma filter"),
       _("Setting to true may help if your video card isn't able to run advanced deinterlacers.\n\n"),
       10, vdpau_set_skip_chroma, this);
 
-  if (this->background_is_supported)
-    this->background = config->register_num (config, "video.output.vdpau_background_color",
-      0,
+  if (_vdpau_feature_have (this, _VOVDP_A_background_color))
+    this->background = config->register_num (config,
+      "video.output.vdpau_background_color", 0,
       _("vdpau: colour of none video area in output window"),
       _("Displaying 4:3 images on 16:9 plasma TV sets lets the inactive pixels outside the "
         "video age slower than the pixels in the active area. Setting a different background "
@@ -3147,8 +3196,8 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
         "certain colour can be derived from its 6 digit hexadecimal RGB value.\n\n"),
       10, vdpau_set_background, this);
 
-  this->sd_only_properties = config->register_enum (config, "video.output.vdpau_sd_only_properties",
-    0, (char **)vdpau_sd_only_properties,
+  this->sd_only_properties = config->register_enum (config,
+    "video.output.vdpau_sd_only_properties", 0, (char **)vdpau_sd_only_properties,
     _("vdpau: restrict enabling video properties for SD video only"),
     _("none\n"
       "No restrictions\n\n"
@@ -3162,8 +3211,8 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
 
   /* number of video frames from config - register it with the default value. */
   {
-    int frame_num = config->register_num (config, "engine.buffers.video_num_frames",
-      15, /* default */
+    int frame_num = config->register_num (config,
+      "engine.buffers.video_num_frames", 15, /* default */
       _("default number of video frames"),
       _("The default number of video frames to request from xine video out driver. "
         "Some drivers will override this setting with their own values."),
@@ -3181,77 +3230,12 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
       "Otherwise, you get the pure original video image.\n"),
     10, vdpau_set_process_snapshots, this) ? vdpau_new_grab_video_frame : NULL;
 
-  this->capabilities = VO_CAP_YV12 | VO_CAP_YUY2
-                     | VO_CAP_COLOR_MATRIX | VO_CAP_FULLRANGE
-                     | VO_CAP_CROP
-                     | VO_CAP_UNSCALED_OVERLAY | VO_CAP_CUSTOM_EXTENT_OVERLAY
-                     | VO_CAP_ARGB_LAYER_OVERLAY | VO_CAP_VIDEO_WINDOW_OVERLAY
-                     | VO_CAP_HUE | VO_CAP_SATURATION | VO_CAP_CONTRAST | VO_CAP_BRIGHTNESS;
-  if (this->sharpness_is_supported)
-    this->capabilities |= VO_CAP_SHARPNESS;
-  if (this->noise_reduction_is_supported)
-    this->capabilities |= VO_CAP_NOISE_REDUCTION;
-
-  {
-    VdpBool ok = 0;
-    uint32_t mw, mh, ml, mr;
-
-    st = this->a.b.vdp_decoder_query_capabilities (this->vdp_device, VDP_DECODER_PROFILE_H264_MAIN, &ok, &ml, &mr, &mw, &mh);
-    VDPAU_IF_ERROR ("getting h264_supported failed");
-    else if (!ok)
-      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": this hardware doesn't support h264.\n");
-    else
-      this->capabilities |= VO_CAP_VDPAU_H264;
-
-    st = this->a.b.vdp_decoder_query_capabilities (this->vdp_device, VDP_DECODER_PROFILE_VC1_MAIN, &ok, &ml, &mr, &mw, &mh);
-    VDPAU_IF_ERROR ("getting vc1_supported failed");
-    else if (!ok)
-      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": this hardware doesn't support vc1.\n");
-    else
-      this->capabilities |= VO_CAP_VDPAU_VC1;
-
-    st = this->a.b.vdp_decoder_query_capabilities (this->vdp_device, VDP_DECODER_PROFILE_MPEG2_MAIN, &ok, &ml, &mr, &mw, &mh);
-    VDPAU_IF_ERROR ("getting mpeg12_supported failed");
-    else if (!ok)
-      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": this hardware doesn't support mpeg1/2.\n");
-    else
-      this->capabilities |= VO_CAP_VDPAU_MPEG12;
-
-#ifdef VDP_DECODER_PROFILE_MPEG4_PART2_ASP
-    st = this->a.b.vdp_decoder_query_capabilities (this->vdp_device, VDP_DECODER_PROFILE_MPEG4_PART2_ASP, &ok, &ml, &mr, &mw, &mh);
-    VDPAU_IF_ERROR ("getting mpeg4-part2_supported failed");
-    else if (!ok)
-      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": this hardware doesn't support mpeg4-part2.\n");
-    else
-      this->capabilities |= VO_CAP_VDPAU_MPEG4;
-#endif
-  }
-
-#ifndef HAVE_ZERO_SAFE_MEM
-  for ( i=0; i<NUM_FRAMES_BACK; i++)
-    this->back_frame[i] = NULL;
-  this->pending_grab_request = NULL;
-  this->allocated_surfaces = 0;
-  this->noise = 0;
-  this->deinterlace = 0;
-
-  this->hue = 0;
-  this->brightness = 0;
-  this->sharpness = 0;
-  this->update_s_n = 0;
-#endif
-  this->saturation = 128;
-  this->contrast = 128;
-  this->update_csc = 1;
-  this->color_matrix = 10;
-  cm_init (this);
-
-  this->vdp_runtime_nr = 1;
-
   pthread_mutex_init (&this->os_mutex, NULL);
 
   pthread_mutex_init(&this->grab_lock, NULL);
   pthread_cond_init(&this->grab_cond, NULL);
+
+  cm_init (this);
 
   return &this->vo_driver;
 }
