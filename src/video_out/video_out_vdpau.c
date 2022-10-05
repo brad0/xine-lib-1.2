@@ -375,11 +375,12 @@ typedef struct {
   pthread_mutex_t      grab_lock;
   pthread_cond_t       grab_cond;
 
-  VdpVideoMixer        video_mixer;
-  VdpChromaType        video_mixer_chroma;
-  uint32_t             video_mixer_width;
-  uint32_t             video_mixer_height;
-  int                  video_mixer_num_layers;
+  struct {
+    VdpVideoMixer      handle;
+    VdpChromaType      chroma;
+    uint32_t           width, height, num_layers;
+    uint32_t           max_width, max_height, max_layers;
+  }                    video_mixer;
 
   const char*          deinterlacers_name[NUMBER_OF_DEINTERLACERS+1];
   int                  deinterlacers_method[NUMBER_OF_DEINTERLACERS];
@@ -535,6 +536,21 @@ static void _vdpau_feature_names (char *buf, size_t bsize, uint32_t features) {
   *p = 0;
 }
 
+static void _vdpau_video_mixer_test (vdpau_driver_t *this, VdpVideoMixerParameter p, uint32_t *max_value) {
+  uint32_t mx, my = 0;
+  VdpStatus st;
+  VdpBool ok;
+
+  *max_value = 0;
+  ok = VDP_FALSE;
+  st = this->a.b.vdp_video_mixer_query_parameter_support (this->vdp_device, p, &ok);
+  if ((st == VDP_STATUS_OK) && (ok != VDP_FALSE)) {
+    st = this->a.b.vdp_video_mixer_query_parameter_value_range (this->vdp_device, p, &mx, &my);
+    if (st == VDP_STATUS_OK)
+      *max_value = my;
+  }
+}
+
 static void _vdpau_feature_test (vdpau_driver_t *this) {
   char buf[1024], *p = buf, *e = buf + sizeof (buf);
   const _vdpau_features_t *f;
@@ -600,6 +616,19 @@ static void _vdpau_feature_test (vdpau_driver_t *this) {
   this->scaling_level_max = mx;
   p += snprintf (p, e - p, "mix_scale_level_%u ", (unsigned int)mx);
 #endif
+
+  _vdpau_video_mixer_test (this, VDP_VIDEO_MIXER_PARAMETER_VIDEO_SURFACE_WIDTH, &this->video_mixer.max_width);
+  _vdpau_video_mixer_test (this, VDP_VIDEO_MIXER_PARAMETER_VIDEO_SURFACE_HEIGHT, &this->video_mixer.max_height);
+  _vdpau_video_mixer_test (this, VDP_VIDEO_MIXER_PARAMETER_LAYERS, &this->video_mixer.max_layers);
+#if 0
+  /* --- test --- test --- */
+  this->video_mixer.max_layers = 0;
+#endif
+  if (this->video_mixer.max_width && this->video_mixer.max_height)
+    p += snprintf (p, e - p, "mix(%ux%u) ",
+      (unsigned int)this->video_mixer.max_width, (unsigned int)this->video_mixer.max_height);
+  if (this->video_mixer.max_layers)
+    p += snprintf (p, e - p, "mix_layers(%u) ", (unsigned int)this->video_mixer.max_layers);
 
   if (p > buf)
     p--;
@@ -762,10 +791,10 @@ static VdpStatus vdpau_get_output_surface (vdpau_driver_t *this, uint32_t width,
     if (this->num_big_output_surfaces_created < this->output_surface_buffer_size) {
         /* We create big output surfaces which should fit for many output buffer requests as long
          * as the reuse buffer can hold them */
-      if (width < this->video_mixer_width)
-        width = this->video_mixer_width;
-      if (height < this->video_mixer_height)
-        height = this->video_mixer_height;
+      if (width < this->video_mixer.width)
+        width = this->video_mixer.width;
+      if (height < this->video_mixer.height)
+        height = this->video_mixer.height;
 
       if (width < this->display_width)
         width = this->display_width;
@@ -1761,7 +1790,7 @@ static void vdpau_update_prop (vdpau_driver_t *this) {
   if ((this->prop_changed & _VOVDP_S_NOISE_RED) && _vdpau_feature_have (this, _VOVDP_M_noise_reduction)) {
     mixer_features[n_features] = VDP_VIDEO_MIXER_FEATURE_NOISE_REDUCTION;
     mixer_feature_enables[n_features] =
-      ((this->noise == 0) || ((this->sd_only_properties & 1) && (this->video_mixer_width >= 800))) ?
+      ((this->noise == 0) || ((this->sd_only_properties & 1) && (this->video_mixer.width >= 800))) ?
       VDP_FALSE : VDP_TRUE;
     n_features++;
     mixer_attributes[n_values] = VDP_VIDEO_MIXER_ATTRIBUTE_NOISE_REDUCTION_LEVEL;
@@ -1773,7 +1802,7 @@ static void vdpau_update_prop (vdpau_driver_t *this) {
   if ((this->prop_changed & _VOVDP_S_SHARPNESS) && _vdpau_feature_have (this, _VOVDP_M_sharpness)) {
     mixer_features[n_features] = VDP_VIDEO_MIXER_FEATURE_SHARPNESS;
     mixer_feature_enables[n_features] =
-      ((this->sharpness == 0) || ((this->sd_only_properties & 2) && (this->video_mixer_width >= 800))) ?
+      ((this->sharpness == 0) || ((this->sd_only_properties & 2) && (this->video_mixer.width >= 800))) ?
       VDP_FALSE : VDP_TRUE;
     n_features++;
     mixer_attributes[n_values] = VDP_VIDEO_MIXER_ATTRIBUTE_SHARPNESS_LEVEL;
@@ -1806,7 +1835,7 @@ static void vdpau_update_prop (vdpau_driver_t *this) {
     };
     int deinterlace_method;
     if (this->deinterlace) {
-      deinterlace_method = (this->video_mixer_width < 800) ? this->deinterlace_method_sd : this->deinterlace_method_hd;
+      deinterlace_method = (this->video_mixer.width < 800) ? this->deinterlace_method_sd : this->deinterlace_method_hd;
       deinterlace_method = this->deinterlacers_method[deinterlace_method];
       if ((deinterlace_method < 0) || (deinterlace_method >= DEINT_LAST))
         deinterlace_method = DEINT_BOB;
@@ -1838,11 +1867,11 @@ static void vdpau_update_prop (vdpau_driver_t *this) {
   }
 
   if (n_features > 0) {
-    this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer,
+    this->a.b.vdp_video_mixer_set_feature_enables (this->video_mixer.handle,
       n_features, mixer_features, mixer_feature_enables);
   }
   if (n_values > 0) {
-    st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer,
+    st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer.handle,
       n_values, mixer_attributes, (const void * const)attribute_ptrs);
     VDPAU_IF_ERROR ("can't set mixer props !!");
   }
@@ -1885,7 +1914,7 @@ static void vdpau_update_csc_matrix (vdpau_driver_t *this, vdpau_frame_t *frame)
                             {matrix[8], matrix[9], matrix[10], matrix[11]}};
     const VdpVideoMixerAttribute attributes [] = {VDP_VIDEO_MIXER_ATTRIBUTE_CSC_MATRIX};
     const void * const attribute_values[] = {&_matrix};
-    st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer, 1, attributes, attribute_values);
+    st = this->a.b.vdp_video_mixer_set_attribute_values (this->video_mixer.handle, 1, attributes, attribute_values);
     VDPAU_IF_ERROR ("can't set csc matrix !!");
 
     xprintf (this->xine, XINE_VERBOSITY_LOG,LOG_MODULE ": b %d c %d s %d h %d [%s]\n",
@@ -2056,7 +2085,7 @@ static VdpStatus vdpau_new_video_mixer (vdpau_driver_t *this) {
   }
 #endif
 
-  this->video_mixer_num_layers = 1;
+  this->video_mixer.num_layers = this->video_mixer.max_layers ? 1 : 0;
   static const VdpVideoMixerParameter params[] = {
     VDP_VIDEO_MIXER_PARAMETER_VIDEO_SURFACE_WIDTH,
     VDP_VIDEO_MIXER_PARAMETER_VIDEO_SURFACE_HEIGHT,
@@ -2064,12 +2093,13 @@ static VdpStatus vdpau_new_video_mixer (vdpau_driver_t *this) {
     VDP_VIDEO_MIXER_PARAMETER_LAYERS
   };
   void const *param_values[] = {
-    &this->video_mixer_width,
-    &this->video_mixer_height,
-    &this->video_mixer_chroma,
-    &this->video_mixer_num_layers
+    &this->video_mixer.width,
+    &this->video_mixer.height,
+    &this->video_mixer.chroma,
+    &this->video_mixer.num_layers
   };
-  return this->a.b.vdp_video_mixer_create (this->vdp_device, features_count, features, 4, params, param_values, &this->video_mixer);
+  return this->a.b.vdp_video_mixer_create (this->vdp_device, features_count, features,
+    this->video_mixer.max_layers ? 4 : 3, params, param_values, &this->video_mixer.handle);
 }
 
 
@@ -2161,7 +2191,7 @@ static void vdpau_reinit (vdpau_driver_t *this)
   this->num_ovls = 0;
   this->ovl_changed = 1;
 
-  this->video_mixer_chroma = this->soft_surface.chroma;
+  this->video_mixer.chroma = this->soft_surface.chroma;
   st = vdpau_new_video_mixer (this);
   if (st != VDP_STATUS_OK) {
     int j;
@@ -2182,16 +2212,25 @@ static void vdpau_reinit (vdpau_driver_t *this)
   xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": Reinit done.\n");
 }
 
-
 static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
 {
   vdpau_driver_t  *this  = (vdpau_driver_t *) this_gen;
   vdpau_frame_t   *frame = (vdpau_frame_t *) frame_gen;
+  static const VdpOutputSurfaceRenderBlendState ovl_blend = {
+    .struct_version = VDP_OUTPUT_SURFACE_RENDER_BLEND_STATE_VERSION,
+    .blend_factor_source_color = VDP_OUTPUT_SURFACE_RENDER_BLEND_FACTOR_SRC_ALPHA,
+    .blend_factor_destination_color = VDP_OUTPUT_SURFACE_RENDER_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+    .blend_factor_source_alpha = VDP_OUTPUT_SURFACE_RENDER_BLEND_FACTOR_ZERO,
+    .blend_factor_destination_alpha = VDP_OUTPUT_SURFACE_RENDER_BLEND_FACTOR_ONE,
+    .blend_equation_color = VDP_OUTPUT_SURFACE_RENDER_BLEND_EQUATION_ADD,
+    .blend_equation_alpha = VDP_OUTPUT_SURFACE_RENDER_BLEND_EQUATION_ADD,
+    .blend_constant = {.red = 0, .green = 0, .blue = 0, .alpha = 0 }
+  };
   VdpStatus st;
   VdpVideoSurface surface;
-  VdpChromaType chroma = this->video_mixer_chroma;
-  uint32_t mix_w = this->video_mixer_width;
-  uint32_t mix_h = this->video_mixer_height;
+  VdpChromaType chroma = this->video_mixer.chroma;
+  uint32_t mix_w = this->video_mixer.width;
+  uint32_t mix_h = this->video_mixer.height;
   VdpTime stream_speed;
   int redraw_needed;
 
@@ -2269,16 +2308,16 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   vdpau_update_csc_matrix (this, frame);
   vdpau_update_prop (this);
 
-  if ( (mix_w != this->video_mixer_width) || (mix_h != this->video_mixer_height) || (chroma != this->video_mixer_chroma)) {
+  if ( (mix_w != this->video_mixer.width) || (mix_h != this->video_mixer.height) || (chroma != this->video_mixer.chroma)) {
     vdpau_release_back_frames (this); /* empty past frames array */
     lprintf(LOG_MODULE ": recreate mixer to match frames: width=%d, height=%d, chroma=%d\n", mix_w, mix_h, chroma);
 
-    this->a.b.vdp_video_mixer_destroy( this->video_mixer );
-    this->video_mixer = VDP_INVALID_HANDLE;
+    this->a.b.vdp_video_mixer_destroy (this->video_mixer.handle);
+    this->video_mixer.handle = VDP_INVALID_HANDLE;
 
-    this->video_mixer_chroma = chroma;
-    this->video_mixer_width = mix_w;
-    this->video_mixer_height = mix_h;
+    this->video_mixer.chroma = chroma;
+    this->video_mixer.width = mix_w;
+    this->video_mixer.height = mix_h;
     vdpau_new_video_mixer (this);
 
     this->prop_changed = _VOVDP_S_ALL;
@@ -2287,20 +2326,20 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   if (this->ovl_changed || redraw_needed)
     vdpau_process_overlays(this);
 
-  uint32_t layer_count;
-  VdpLayer *layer, ovl_layer;
+  uint32_t layer_count1, layer_count2 = 0;
+  VdpLayer *layer1, *layer2 = NULL, ovl_layer;
   VdpRect *vid_dest, vid_dest_rect;
   if (this->num_ovls && this->ovl_layer_surface != VDP_INVALID_HANDLE) {
     ovl_layer.struct_version = VDP_LAYER_VERSION;
     ovl_layer.source_surface = this->ovl_layer_surface;
     ovl_layer.source_rect = &this->ovl_src_rect;
     ovl_layer.destination_rect = &this->ovl_dest_rect;
-    layer = &ovl_layer;
-    layer_count = 1;
+    layer1 = &ovl_layer;
+    layer_count1 = 1;
     vid_dest = &this->ovl_video_dest_rect;
   } else {
-    layer = NULL;
-    layer_count = 0;
+    layer1 = NULL;
+    layer_count1 = 0;
     vid_dest_rect.x0 = this->sc.output_xoffset;
     vid_dest_rect.y0 = this->sc.output_yoffset;
     vid_dest_rect.x1 = this->sc.output_xoffset + this->sc.output_width;
@@ -2353,6 +2392,15 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
 
   vdpau_check_output_size (this);
 
+  /* render may crash if we add too much. */
+  if (layer_count1 > this->video_mixer.num_layers) {
+    layer_count2 = layer_count1 - this->video_mixer.num_layers;
+    layer_count1 = this->video_mixer.num_layers;
+    layer2 = layer1 + layer_count1;
+  }
+  if (!layer_count1)
+    layer1 = NULL;
+
   if ( frame->format==XINE_IMGFMT_VDPAU && this->deinterlace && non_progressive && !(frame->vo_frame.flags & VO_STILL_IMAGE) && frame_duration>2500 ) {
     VdpTime current_time = 0;
     VdpVideoSurface past[2];
@@ -2363,7 +2411,7 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
     future[0] = surface;
     picture_structure = ( frame->vo_frame.top_field_first ) ? VDP_VIDEO_MIXER_PICTURE_STRUCTURE_TOP_FIELD : VDP_VIDEO_MIXER_PICTURE_STRUCTURE_BOTTOM_FIELD;
 
-    st = this->a.b.vdp_video_mixer_render (this->video_mixer,
+    st = this->a.b.vdp_video_mixer_render (this->video_mixer.handle,
       VDP_INVALID_HANDLE, NULL,
       picture_structure,
       2, past,
@@ -2373,9 +2421,17 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
       s->surface,
       &out_dest,
       vid_dest,
-      layer_count, layer
+      layer_count1, layer1
     );
     VDPAU_IF_ERROR ("vdp_video_mixer_render error");
+
+    while (layer_count2) {
+      /* blend manually */
+      this->a.b.vdp_output_surface_render_output_surface (s->surface, layer2->destination_rect,
+      layer2->source_surface, layer2->source_rect, NULL, &ovl_blend, VDP_OUTPUT_SURFACE_RENDER_ROTATE_0);
+      layer2++;
+      layer_count2--;
+    }
 
     vdpau_grab_current_output_surface( this, frame->vo_frame.vpts );
     this->a.b.vdp_queue_get_time( this->vdp_queue, &current_time );
@@ -2384,7 +2440,7 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
     s = this->output_surfaces + this->current_output_surface;
 
     int dm;
-    if ( this->video_mixer_width < 800 )
+    if ( this->video_mixer.width < 800 )
       dm = this->deinterlacers_method[this->deinterlace_method_sd];
     else
       dm = this->deinterlacers_method[this->deinterlace_method_hd];
@@ -2405,7 +2461,7 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
       else
         future[0] = VDP_INVALID_HANDLE;
 
-      st = this->a.b.vdp_video_mixer_render (this->video_mixer,
+      st = this->a.b.vdp_video_mixer_render (this->video_mixer.handle,
         VDP_INVALID_HANDLE, NULL,
         picture_structure,
         2, past,
@@ -2415,9 +2471,17 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
         s->surface,
         &out_dest,
         vid_dest,
-        layer_count, layer
+        layer_count1, layer1
       );
       VDPAU_IF_ERROR ("vdp_video_mixer_render error");
+
+      while (layer_count2) {
+        /* blend manually */
+        this->a.b.vdp_output_surface_render_output_surface (s->surface, layer2->destination_rect,
+          layer2->source_surface, layer2->source_rect, NULL, &ovl_blend, VDP_OUTPUT_SURFACE_RENDER_ROTATE_0);
+        layer2++;
+        layer_count2--;
+      }
 
       if ( stream_speed > 0 )
         current_time += frame->vo_frame.duration * 1000000ull * XINE_FINE_SPEED_NORMAL / (180 * stream_speed);
@@ -2429,7 +2493,7 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   else {
     if ( frame->vo_frame.flags & VO_STILL_IMAGE )
       lprintf( LOG_MODULE ": VO_STILL_IMAGE\n");
-    st = this->a.b.vdp_video_mixer_render (this->video_mixer,
+    st = this->a.b.vdp_video_mixer_render (this->video_mixer.handle,
       VDP_INVALID_HANDLE, NULL, /* background */
       VDP_VIDEO_MIXER_PICTURE_STRUCTURE_FRAME, /* src */
       0, NULL, /* past */
@@ -2439,9 +2503,17 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
       s->surface, /* dest */
       &out_dest, /* dest clip */
       vid_dest, /* dest video rect */
-      layer_count, layer /* ovl */
+      layer_count1, layer1 /* ovl */
     );
     VDPAU_IF_ERROR ("vdp_video_mixer_render error");
+
+    while (layer_count2) {
+        /* blend manually */
+        this->a.b.vdp_output_surface_render_output_surface (s->surface, layer2->destination_rect,
+        layer2->source_surface, layer2->source_rect, NULL, &ovl_blend, VDP_OUTPUT_SURFACE_RENDER_ROTATE_0);
+        layer2++;
+        layer_count2--;
+    }
 
     vdpau_grab_current_output_surface( this, frame->vo_frame.vpts );
     this->a.b.vdp_queue_display (this->vdp_queue, s->surface, this->sc.gui_width, this->sc.gui_height, 0);
@@ -2827,8 +2899,8 @@ static void vdpau_dispose (vo_driver_t *this_gen)
   if ( this->vdp_queue_target != VDP_INVALID_HANDLE )
     this->a.b.vdp_queue_target_destroy( this->vdp_queue_target );
 
-  if ( this->video_mixer!=VDP_INVALID_HANDLE )
-    this->a.b.vdp_video_mixer_destroy( this->video_mixer );
+  if (this->video_mixer.handle != VDP_INVALID_HANDLE)
+    this->a.b.vdp_video_mixer_destroy (this->video_mixer.handle);
 
   vdpau_video_surf_delete (this, &this->soft_surface);
 
@@ -2949,7 +3021,7 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
   this->vo_driver.redraw_needed        = vdpau_redraw_needed;
   this->vo_driver.new_grab_video_frame = NULL; /* see below */
 
-  this->video_mixer = VDP_INVALID_HANDLE;
+  this->video_mixer.handle = VDP_INVALID_HANDLE;
   for (i = 0; i < NOUTPUTSURFACE; ++i)
     this->output_surfaces[i].surface = VDP_INVALID_HANDLE;
   this->soft_surface.surface = VDP_INVALID_HANDLE;
@@ -3135,9 +3207,9 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     *q = 0;
     this->deinterlacers_name[deint_count] = NULL;
 
-    this->video_mixer_chroma = this->soft_surface.chroma;
-    this->video_mixer_width = this->soft_surface.width;
-    this->video_mixer_height = this->soft_surface.height;
+    this->video_mixer.chroma = this->soft_surface.chroma;
+    this->video_mixer.width = this->soft_surface.width;
+    this->video_mixer.height = this->soft_surface.height;
     st = vdpau_new_video_mixer (this);
     VDPAU_INIT_BAIL ("Can't create video mixer !!");
 
@@ -3280,4 +3352,3 @@ const plugin_info_t xine_plugin_info[] EXPORTED = {
   { PLUGIN_VIDEO_OUT, 22, "vdpau", XINE_VERSION_CODE, &vo_info_vdpau, vdpau_init_class },
   { PLUGIN_NONE, 0, NULL, 0, NULL, NULL }
 };
-
