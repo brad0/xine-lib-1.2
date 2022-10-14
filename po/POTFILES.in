@@ -180,6 +180,7 @@ src/video_dec/libjpeg.c
 src/video_dec/libmpeg2new/xine_mpeg2new_decoder.c
 src/video_dec/libmpeg2/xine_mpeg2_decoder.c
 src/video_dec/libopenhevc.c
+src/video_dec/libvdpau/alterh264_decode.c
 src/video_dec/libvdpau/vdpau_h264.c
 src/video_dec/libvdpau/vdpau_mpeg12.c
 src/video_dec/libvdpau/vdpau_mpeg4.c

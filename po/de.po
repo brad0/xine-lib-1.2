@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.2.2\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2022-03-16 19:29+0100\n"
+"POT-Creation-Date: 2022-10-14 12:44+0200\n"
 "PO-Revision-Date: 2007-04-18 11:00+0200\n"
 "Last-Translator: Torsten Jager <t.jager@gmx.de>\n"
 "Language-Team: German <de@li.org>\n"
@@ -4753,6 +4753,22 @@ msgstr "mpeg2 Videodekoder"
 msgid "HEVC video decoder plugin"
 msgstr "HEVC Videodekoder"
 
+#: src/video_dec/libvdpau/alterh264_decode.c
+msgid "vdpau: reopen decoder on seek"
+msgstr "vdpau: Öffne Dekoder nach Zeitsprüngen neu."
+
+#: src/video_dec/libvdpau/alterh264_decode.c
+msgid "Some drivers crash without this."
+msgstr "Manche Treiber stürzen ohne dieses ab."
+
+#: src/video_dec/libvdpau/alterh264_decode.c
+msgid ""
+"vdpau_h264_alter: H264 decoder plugin using VDPAU hardware decoding.\n"
+"Must be used along with video_out_vdpau."
+msgstr ""
+"Alternativer VDPAU h264 Videodekoder.\n"
+"Benötigt VDPAU Video-Ausgabe."
+
 #: src/video_dec/libvdpau/vdpau_h264.c
 msgid ""
 "vdpau_h264: h264 decoder plugin using VDPAU hardware decoding.\n"
@@ -5673,6 +5689,20 @@ msgid ""
 msgstr ""
 "Ein: vergrößert/verkleinert, beschnitten, aufgefüllt und untertitelt.\n"
 "Aus: nur das reine originale Videobild.\n"
+
+#: src/video_out/video_out_vdpau.c
+msgid "vdpau: work around broken video mixer overlays"
+msgstr "vdpau: Umgehe defekte Bildmischer-Einblendungen"
+
+#: src/video_out/video_out_vdpau.c
+msgid ""
+"Some 2022 vdpau_radeonsi system driver crashes when showing\n"
+"subtitles or onscreen messages the regular way.\n"
+"This setting is slightly slower but helps there.\n"
+msgstr ""
+"Manche vdpau_radeonsi Systemtreiber von 2022 stürzen beim Versuch ab,\n"
+"Untertitel oder Einblendungen auf normale Weise zu zeigen.\n"
+"Diese Einstellung ist etwas langsamer, aber hilft hier.\n"
 
 #: src/video_out/video_out_vdpau.c
 msgid "xine video output plugin using VDPAU hardware acceleration"
@@ -6622,16 +6652,6 @@ msgid "priority for %s decoder"
 msgstr "Priorität für Dekoder %s"
 
 #: src/xine-engine/load_plugins.c
-msgid ""
-"The priority provides a ranking in case some media can be handled by more "
-"than one decoder.\n"
-"A priority of 0 enables the decoder's default priority."
-msgstr ""
-"Die Priorität legt eine Rangfolge fest, falls Medien von mehr als einem "
-"Dekoder behandelt werden können.\n"
-"Eine Priorität von 0 aktiviert den Dekoder mit seiner Standardpriorität."
-
-#: src/xine-engine/load_plugins.c
 #, c-format
 msgid ""
 "load_plugins: demuxer plugin %s does not provide a priority, xine-lib will "
@@ -6715,6 +6735,16 @@ msgstr "Erneuern der Pluginliste fehlgeschlagen: %s\n"
 #, c-format
 msgid "failed to remove new catalogue cache: %s\n"
 msgstr "Löschen der Pluginliste fehlgeschlagen: %s\n"
+
+#: src/xine-engine/load_plugins.c
+msgid ""
+"The priority provides a ranking in case some media can be handled by more "
+"than one decoder.\n"
+"A priority of 0 enables the decoder's default priority."
+msgstr ""
+"Die Priorität legt eine Rangfolge fest, falls Medien von mehr als einem "
+"Dekoder behandelt werden können.\n"
+"Eine Priorität von 0 aktiviert den Dekoder mit seiner Standardpriorität."
 
 #: src/xine-engine/load_plugins.c
 #, c-format
