@@ -378,6 +378,7 @@ typedef struct {
   struct {
     VdpVideoMixer      handle;
     VdpChromaType      chroma;
+    int                layer_bug;
     uint32_t           width, height, num_layers;
     uint32_t           max_width, max_height, max_layers;
   }                    video_mixer;
@@ -2382,6 +2383,18 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   else
     non_progressive = (this->honor_progressive && !frame->vo_frame.progressive_frame) || !this->honor_progressive;
 
+  /* render may crash if we add too much. */
+  {
+    uint32_t num_layers = this->video_mixer.layer_bug ? 0 : this->video_mixer.num_layers;
+    if (layer_count1 > num_layers) {
+      layer_count2 = layer_count1 - num_layers;
+      layer_count1 = num_layers;
+      layer2 = layer1 + layer_count1;
+    }
+  }
+  if (!layer_count1)
+    layer1 = NULL;
+
   vdpau_output_surface_t *s = this->output_surfaces + this->current_output_surface;
   VdpTime last_time;
 
@@ -2391,15 +2404,6 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
   DO_LOCKDISPLAY (this);
 
   vdpau_check_output_size (this);
-
-  /* render may crash if we add too much. */
-  if (layer_count1 > this->video_mixer.num_layers) {
-    layer_count2 = layer_count1 - this->video_mixer.num_layers;
-    layer_count1 = this->video_mixer.num_layers;
-    layer2 = layer1 + layer_count1;
-  }
-  if (!layer_count1)
-    layer1 = NULL;
 
   if ( frame->format==XINE_IMGFMT_VDPAU && this->deinterlace && non_progressive && !(frame->vo_frame.flags & VO_STILL_IMAGE) && frame_duration>2500 ) {
     VdpTime current_time = 0;
@@ -2794,6 +2798,12 @@ static void vdpau_set_process_snapshots (void *this_gen, xine_cfg_entry_t *entry
   /* vdpau_new_grab_video_frame () is always there, and the pointer to it
    * reads and writes atomically. i guess we dont need locks here ;-) */
   this->vo_driver.new_grab_video_frame = entry->num_value ? vdpau_new_grab_video_frame : NULL;
+}
+
+static void vdpau_set_layer_bug (void *this_gen, xine_cfg_entry_t *entry) {
+  vdpau_driver_t *this = (vdpau_driver_t *)this_gen;
+
+  this->video_mixer.layer_bug = entry->num_value;
 }
 
 
@@ -3302,8 +3312,15 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
       "Otherwise, you get the pure original video image.\n"),
     10, vdpau_set_process_snapshots, this) ? vdpau_new_grab_video_frame : NULL;
 
-  pthread_mutex_init (&this->os_mutex, NULL);
+  this->video_mixer.layer_bug = config->register_bool (config,
+    "video.output.vdpau_layer_bug", 1,
+    _("vdpau: work around broken video mixer overlays"),
+    _("Some 2022 vdpau_radeonsi system driver crashes when showing\n"
+      "subtitles or onscreen messages the regular way.\n"
+      "This setting is slightly slower but helps there.\n"),
+    10, vdpau_set_layer_bug, this);
 
+  pthread_mutex_init(&this->os_mutex, NULL);
   pthread_mutex_init(&this->grab_lock, NULL);
   pthread_cond_init(&this->grab_cond, NULL);
 
