@@ -400,6 +400,7 @@ static int video_overlay_event( video_overlay_t *this, int64_t vpts ) {
       break;
 
     switch (event->event_type) {
+      case OVERLAY_EVENT_MENU_BUTTON:
       case OVERLAY_EVENT_SHOW:
         if (!event->object.overlay)
           break;
