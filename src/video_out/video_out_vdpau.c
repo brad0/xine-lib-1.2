@@ -90,14 +90,6 @@ static const char *const vdpau_deinterlacer_description [] = {
 };
 
 
-static const char *const vdpau_sd_only_properties[] = {
-  "none",
-  "noise",
-  "sharpness",
-  "noise+sharpness",
-  NULL
-};
-
 static const VdpOutputSurfaceRenderBlendState blend = {
   VDP_OUTPUT_SURFACE_RENDER_BLEND_STATE_VERSION,
   VDP_OUTPUT_SURFACE_RENDER_BLEND_FACTOR_ONE,
@@ -379,8 +371,8 @@ typedef struct {
     VdpVideoMixer      handle;
     VdpChromaType      chroma;
     int                layer_bug;
-    uint32_t           width, height, num_layers;
-    uint32_t           max_width, max_height, max_layers;
+    uint32_t           width, height;
+    uint32_t           max_width, max_height, max_layers[4];
   }                    video_mixer;
 
   const char*          deinterlacers_name[NUMBER_OF_DEINTERLACERS+1];
@@ -559,6 +551,19 @@ static void _vdpau_feature_test (vdpau_driver_t *this) {
   VdpStatus st;
   VdpBool ok;
 
+  {
+    const char *s;
+    this->video_mixer.max_layers[2] = ~0u;
+    st = this->a.b.vdp_get_information_string (&s);
+    if (st == VDP_STATUS_OK) {
+      if (strstr (s, "G3DVL VDPAU"))
+        this->video_mixer.max_layers[2] = 0;
+    } else {
+      s = this->a.b.vdp_get_error_string (st);
+    }
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": implementation: %s\n", s);
+  }
+
   for (bit = 1, f = vdpau_feature_list; f->func; bit <<= 1, f++) {
     uint32_t ml = 0, mr = 0;
     mx = my = 0;
@@ -620,16 +625,17 @@ static void _vdpau_feature_test (vdpau_driver_t *this) {
 
   _vdpau_video_mixer_test (this, VDP_VIDEO_MIXER_PARAMETER_VIDEO_SURFACE_WIDTH, &this->video_mixer.max_width);
   _vdpau_video_mixer_test (this, VDP_VIDEO_MIXER_PARAMETER_VIDEO_SURFACE_HEIGHT, &this->video_mixer.max_height);
-  _vdpau_video_mixer_test (this, VDP_VIDEO_MIXER_PARAMETER_LAYERS, &this->video_mixer.max_layers);
-#if 0
-  /* --- test --- test --- */
-  this->video_mixer.max_layers = 0;
-#endif
+  _vdpau_video_mixer_test (this, VDP_VIDEO_MIXER_PARAMETER_LAYERS, &this->video_mixer.max_layers[0]);
   if (this->video_mixer.max_width && this->video_mixer.max_height)
     p += snprintf (p, e - p, "mix(%ux%u) ",
       (unsigned int)this->video_mixer.max_width, (unsigned int)this->video_mixer.max_height);
-  if (this->video_mixer.max_layers)
-    p += snprintf (p, e - p, "mix_layers(%u) ", (unsigned int)this->video_mixer.max_layers);
+  if (this->video_mixer.max_layers[0])
+    p += snprintf (p, e - p, "mix_layers(%u) ", (unsigned int)this->video_mixer.max_layers[0]);
+  /* for performance, we join OSD layers before use. */
+  this->video_mixer.max_layers[0] = this->video_mixer.max_layers[0] ? 1 : 0;
+  this->video_mixer.max_layers[1] = 0;
+  this->video_mixer.max_layers[2] &= this->video_mixer.max_layers[0];
+  this->video_mixer.max_layers[3] = 0;
 
   if (p > buf)
     p--;
@@ -2086,7 +2092,6 @@ static VdpStatus vdpau_new_video_mixer (vdpau_driver_t *this) {
   }
 #endif
 
-  this->video_mixer.num_layers = this->video_mixer.max_layers ? 1 : 0;
   static const VdpVideoMixerParameter params[] = {
     VDP_VIDEO_MIXER_PARAMETER_VIDEO_SURFACE_WIDTH,
     VDP_VIDEO_MIXER_PARAMETER_VIDEO_SURFACE_HEIGHT,
@@ -2097,10 +2102,11 @@ static VdpStatus vdpau_new_video_mixer (vdpau_driver_t *this) {
     &this->video_mixer.width,
     &this->video_mixer.height,
     &this->video_mixer.chroma,
-    &this->video_mixer.num_layers
+    /* requesting buggy layers seems safe, while using them is not. */
+    &this->video_mixer.max_layers[0]
   };
   return this->a.b.vdp_video_mixer_create (this->vdp_device, features_count, features,
-    this->video_mixer.max_layers ? 4 : 3, params, param_values, &this->video_mixer.handle);
+    this->video_mixer.max_layers[0] ? 4 : 3, params, param_values, &this->video_mixer.handle);
 }
 
 
@@ -2385,7 +2391,7 @@ static void vdpau_display_frame (vo_driver_t *this_gen, vo_frame_t *frame_gen)
 
   /* render may crash if we add too much. */
   {
-    uint32_t num_layers = this->video_mixer.layer_bug ? 0 : this->video_mixer.num_layers;
+    uint32_t num_layers = this->video_mixer.max_layers[this->video_mixer.layer_bug & 3];
     if (layer_count1 > num_layers) {
       layer_count2 = layer_count1 - num_layers;
       layer_count1 = num_layers;
@@ -2803,6 +2809,12 @@ static void vdpau_set_process_snapshots (void *this_gen, xine_cfg_entry_t *entry
 static void vdpau_set_layer_bug (void *this_gen, xine_cfg_entry_t *entry) {
   vdpau_driver_t *this = (vdpau_driver_t *)this_gen;
 
+  if (this->video_mixer.layer_bug != entry->num_value) {
+    xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+      LOG_MODULE ": layer bug workaround %s%s.\n",
+      (entry->num_value == 2) ? "auto " : "",
+      this->video_mixer.max_layers[entry->num_value & 3] ? "off" : "on");
+  }
   this->video_mixer.layer_bug = entry->num_value;
 }
 
@@ -3086,11 +3098,6 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
     this->a.b.vdp_get_api_version (&tmp);
     xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": API version %u\n", (unsigned int)tmp);
   }
-  {
-    const char *s;
-    st = this->a.b.vdp_get_information_string (&s);
-    xprintf (class->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": implementation: %s\n", s);
-  }
 #define VDPAU_INIT_BAIL(text) \
   if (st != VDP_STATUS_OK) { \
     xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": %s: %s.\n", text, this->a.b.vdp_get_error_string (st)); \
@@ -3278,19 +3285,23 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
         "certain colour can be derived from its 6 digit hexadecimal RGB value.\n\n"),
       10, vdpau_set_background, this);
 
-  this->sd_only_properties = config->register_enum (config,
-    "video.output.vdpau_sd_only_properties", 0, (char **)vdpau_sd_only_properties,
-    _("vdpau: restrict enabling video properties for SD video only"),
-    _("none\n"
-      "No restrictions\n\n"
-      "noise\n"
-      "Restrict noise reduction property.\n\n"
-      "sharpness\n"
-      "Restrict sharpness property.\n\n"
-      "noise+sharpness"
-      "Restrict noise and sharpness properties.\n\n"),
-    10, vdpau_update_sd_only_properties, this);
-
+  {
+    static const char *const vdpau_sd_only_properties[] = {
+      "none", "noise", "sharpness", "noise+sharpness", NULL
+    };
+    this->sd_only_properties = config->register_enum (config,
+      "video.output.vdpau_sd_only_properties", 0, (char **)vdpau_sd_only_properties,
+      _("vdpau: restrict enabling video properties for SD video only"),
+      _("none\n"
+        "No restrictions\n\n"
+        "noise\n"
+        "Restrict noise reduction property.\n\n"
+        "sharpness\n"
+        "Restrict sharpness property.\n\n"
+        "noise+sharpness"
+        "Restrict noise and sharpness properties.\n\n"),
+      10, vdpau_update_sd_only_properties, this);
+  }
   /* number of video frames from config - register it with the default value. */
   {
     int frame_num = config->register_num (config,
@@ -3312,13 +3323,21 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
       "Otherwise, you get the pure original video image.\n"),
     10, vdpau_set_process_snapshots, this) ? vdpau_new_grab_video_frame : NULL;
 
-  this->video_mixer.layer_bug = config->register_bool (config,
-    "video.output.vdpau_layer_bug", 1,
-    _("vdpau: work around broken video mixer overlays"),
-    _("Some 2022 vdpau_radeonsi system driver crashes when showing\n"
-      "subtitles or onscreen messages the regular way.\n"
-      "This setting is slightly slower but helps there.\n"),
-    10, vdpau_set_layer_bug, this);
+  {
+    static const char * const vdpau_layer_bug_opts[] = {"Off", "On", "Auto", NULL};
+    this->video_mixer.layer_bug = config->register_enum (config,
+      "video.output.vdpau_layer_bug", 2, (char **)vdpau_layer_bug_opts,
+      _("vdpau: work around broken video mixer overlays"),
+      _("Some 2022 vdpau_radeonsi system driver crashes when showing\n"
+        "subtitles or onscreen messages the regular way.\n"
+        "The \"On\" setting is slightly slower but helps there.\n"
+        "The \"Off\" setting avoids flicker on some other drivers.\n"),
+      10, vdpau_set_layer_bug, this);
+  }
+  xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+    LOG_MODULE ": layer bug workaround %s%s.\n",
+    (this->video_mixer.layer_bug == 2) ? "auto " : "",
+    this->video_mixer.max_layers[this->video_mixer.layer_bug & 3] ? "off" : "on");
 
   pthread_mutex_init(&this->os_mutex, NULL);
   pthread_mutex_init(&this->grab_lock, NULL);
