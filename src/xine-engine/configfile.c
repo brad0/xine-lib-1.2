@@ -1273,27 +1273,21 @@ static int config_register_range (config_values_t *this, const char *key, int de
 }
 
 static int config_parse_enum (const char *str, const char **values) {
-
-  const char **value;
-  int    i;
-
-
-  value = values;
-  i = 0;
-
-  while (*value) {
-
-    lprintf ("parse enum, >%s< ?= >%s<\n", *value, str);
-
-    if (!strcmp (*value, str))
-      return i;
-
-    value++;
-    i++;
+  const char **value, *p;
+  int i;
+  /* try 1: literal match */
+  for (value = values; *value; value++) {
+    if (!strcmp (str, *value))
+      break;
   }
-
-  lprintf ("warning, >%s< is not a valid enum here, using 0\n", str);
-
+  if (*value)
+    return value - values;
+  /* try 2: numerical index */
+  p = str;
+  i = xine_str2int32 (&p);
+  if ((p > str) && (i >= 0) && (i < (int)(value - values)))
+    return i;
+  /* fallback */
   return 0;
 }
 
