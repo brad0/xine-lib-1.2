@@ -45,10 +45,6 @@
 #  define INT64_MAX (int64_t)(((uint64_t)1 << (8 * sizeof (uint64_t) - 1)) - 1)
 #endif
 
-typedef struct video_overlay_showing_s {
-  int32_t	handle; /* -1 means not allocated */
-} video_overlay_showing_t;
-
 typedef struct {
   int8_t next, prev;
 } _video_overlay_node_t;
@@ -122,9 +118,9 @@ typedef struct video_overlay_s {
 
   struct {
     pthread_mutex_t         mutex;
-    video_overlay_showing_t buf[MAX_SHOWING];
     int8_t                  indx_r[MAX_OBJECTS];
     _video_overlay_node_t   indx_f[MAX_SHOWING + _VOVL_LAST];
+    int8_t                  handle[MAX_SHOWING];
     int                     have, changed;
   }                         showing;
 } video_overlay_t;
@@ -137,7 +133,7 @@ static void add_showing_handle (video_overlay_t *this, int32_t handle) {
     if (this->showing.indx_f[n].next >= 0) {
       n -= _VOVL_LAST;
       _video_overlay_node_remove (this->showing.indx_f, n);
-      this->showing.buf[n].handle = handle;
+      this->showing.handle[n] = handle;
       this->showing.indx_r[handle] = n;
       _video_overlay_node_append (this->showing.indx_f, 1, n);
     } else {
@@ -152,7 +148,7 @@ static void remove_showing_handle (video_overlay_t *this, int32_t handle) {
     uint32_t n = this->showing.indx_r[handle];
 
     _video_overlay_node_remove (this->showing.indx_f, n);
-    this->showing.buf[n].handle = -1;
+    this->showing.handle[n] = -1;
     this->showing.indx_r[handle] = -1;
     _video_overlay_node_append (this->showing.indx_f, 0, n);
   }
@@ -243,7 +239,7 @@ static void video_overlay_reset (video_overlay_t *this) {
 
   pthread_mutex_lock (&this->showing.mutex);
   for( i = 0; i < MAX_SHOWING; i++ )
-    this->showing.buf[i].handle = -1;
+    this->showing.handle[i] = -1;
   this->showing.changed = 0;
   pthread_mutex_unlock (&this->showing.mutex);
 
@@ -742,7 +738,7 @@ static void video_overlay_multiple_overlay_blend (video_overlay_manager_t *this_
     uint32_t n;
 
     for (n = this->showing.indx_f[_VOVL_USED_FIRST].next; this->showing.indx_f[n].next >= 0; n = this->showing.indx_f[n].next)
-      output->overlay_blend (output, vo_img, this->objects.buf[this->showing.buf[n - _VOVL_LAST].handle].overlay);
+      output->overlay_blend (output, vo_img, this->objects.buf[this->showing.handle[n - _VOVL_LAST]].overlay);
   }
 
   if (output->overlay_end)
@@ -852,8 +848,7 @@ video_overlay_manager_t *_x_video_overlay_new_manager (xine_t *xine) {
 
   _video_overlay_list_init (this->objects.indx_f, MAX_OBJECTS);
 
-  for (i = 0; i < MAX_SHOWING; i++)
-    this->showing.buf[i].handle = -1;
+  memset (this->showing.handle, -1 & 255, sizeof (this->showing.handle));
   memset (this->showing.indx_r, -1 & 255, sizeof (this->showing.indx_r));
   _video_overlay_list_init (this->showing.indx_f, MAX_SHOWING);
 
