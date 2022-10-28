@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.2.2\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2022-10-22 21:31+0200\n"
+"POT-Creation-Date: 2022-10-28 23:14+0200\n"
 "PO-Revision-Date: 2007-04-18 11:00+0200\n"
 "Last-Translator: Torsten Jager <t.jager@gmx.de>\n"
 "Language-Team: German <de@li.org>\n"
@@ -7002,6 +7002,23 @@ msgstr "video_out: %d von %d Bildpuffern verwendet\n"
 #, c-format
 msgid "video_out: early wakeups: %d of %d\n"
 msgstr "video_out: Kein Bild bei %d von %d Durchläufen\n"
+
+#: src/xine-engine/video_out.c
+msgid "Limit output frame rate"
+msgstr "Begrenze Ausgabe-Bildrate"
+
+#: src/xine-engine/video_out.c
+msgid ""
+"If not 0, limit output frame rate to this value, without extra jitter.\n"
+"Try 40 to save power, and/or to deal with a slow driver.\n"
+"Otherwise, current screen refresh rate plus 5 may be a good idea ;-)\n"
+msgstr ""
+"Wenn nicht 0, begrenze Ausgabe-Bildrate auf diesen Wert, ohne zusätzliches "
+"Ruckeln.\n"
+"Versuchen Sie 40 um Strom zu sparen und/oder einen langsamen Treiber zu "
+"entlasten.\n"
+"Ansonsten ist die aktuelle Bildschirm-Wiederholrate plus 5 eine gute "
+"Idee ;-)\n"
 
 #: src/xine-engine/video_out.c
 msgid "percentage of skipped frames to tolerate"
