@@ -128,6 +128,9 @@ typedef struct {
     /* Snapshot of rp.ready_num. */
     int                     flush_extra;
     int                     num_flush_waiters;
+    /* frame rate limit */
+    int                     max_frame_rate;
+    uint32_t                min_frame_duration;
     /* frame stream refs.
      * we need to ref a stream for at least as long as it has frames flying around.
      * at first sight, it would be nice to unref as early as puossible, so the
@@ -165,6 +168,9 @@ typedef struct {
     /* Wakeup time. */
     struct timespec         now;
     int                     speed;
+    /* frame rate limit */
+    uint32_t                min_frame_duration;
+    int64_t                 skip_until;
   } rp;
 
   /* Get grab_lock when
@@ -796,6 +802,16 @@ static vo_frame_t *vo_free_get_dupl (vos_t *this, vo_frame_t *s) {
   pthread_mutex_unlock (&this->free_queue.mutex);
 
   return img;
+}
+
+static void vo_update_max_frame_rate (vos_t *this, int speed) {
+  if (this->display_queue.max_frame_rate <= 0) {
+    this->display_queue.min_frame_duration = 0;
+  } else {
+    /* acually allow rate + 0.5 */
+    int v = (XINE_FINE_SPEED_NORMAL / 10000) * (this->display_queue.max_frame_rate * 2 + 1);
+    this->display_queue.min_frame_duration = (90000 / 10000 * 2) * speed / v;
+  }
 }
 
 
@@ -1759,6 +1775,7 @@ static void vo_ready_refill (vos_t *this) {
   vo_frame_t *first, **add;
 
   pthread_mutex_lock (&this->display_queue.mutex);
+  this->rp.min_frame_duration = this->display_queue.min_frame_duration;
   first = this->display_queue.first;
   if (!first) {
     this->display_queue.flush_extra = this->rp.ready_num;
@@ -1789,6 +1806,7 @@ static vo_frame_t *vo_ready_get_all (vos_t *this) {
   }
   this->display_queue.flush_extra = 0;
   this->rp.need_flush_signal = this->display_queue.num_flush_waiters;
+  this->rp.min_frame_duration = this->display_queue.min_frame_duration;
   pthread_mutex_unlock (&this->display_queue.mutex);
 
   *(this->rp.ready_add) = first;
@@ -2133,19 +2151,25 @@ static vo_frame_t *next_frame (vos_t *this, int64_t *vpts) {
       duration = img->duration ? img->duration
         : (img->next ? img->next->vpts - img->vpts : DEFAULT_FRAME_DURATION);
       if (diff <= duration) {
-        /* OK, show this one */
-        *vpts = img->vpts + duration;
-        break;
+        /* frame rate limit */
+        if (img->vpts >= this->rp.skip_until) {
+          /* update vpts to ensure fluent playback at 1/2, 1/3, etc rate. */
+          this->rp.skip_until = img->vpts + this->rp.min_frame_duration;
+          /* OK, show this one */
+          *vpts = img->vpts + duration;
+          break;
+        } /* else silent drop */
+      } else {
+        /* regular drop */
+        xine_log (&this->xine->x, XINE_LOG_MSG,
+          _("video_out: throwing away image with pts %" PRId64 " because it's too old (diff : %" PRId64 ").\n"),
+          img->vpts, diff);
+        /* lock to inform decodeer_thread.vo_frame_draw () earlier. */
+        pthread_mutex_lock (&this->display_queue.mutex);
+        this->num_frames_discarded++;
+        pthread_mutex_unlock (&this->display_queue.mutex);
       }
-      xine_log (&this->xine->x, XINE_LOG_MSG,
-        _("video_out: throwing away image with pts %" PRId64 " because it's too old (diff : %" PRId64 ").\n"),
-        img->vpts, diff);
     }
-
-    /* lock to inform decodeer_thread.vo_frame_draw () earlier. */
-    pthread_mutex_lock (&this->display_queue.mutex);
-    this->num_frames_discarded++;
-    pthread_mutex_unlock (&this->display_queue.mutex);
 
     img = vo_ready_pop (this);
 
@@ -2377,6 +2401,14 @@ static void paused_loop( vos_t *this, int64_t vpts )
   }
 
   vo_free_queue_read_unlock (this);
+}
+
+static void video_out_set_max_frame_rate (void *this_gen, xine_cfg_entry_t *entry) {
+  vos_t *this = (vos_t *)this_gen;
+  pthread_mutex_lock (&this->display_queue.mutex);
+  this->display_queue.max_frame_rate = entry->num_value;
+  vo_update_max_frame_rate (this, this->trigger_drawing.speed);
+  pthread_mutex_unlock (&this->display_queue.mutex);
 }
 
 static void video_out_update_disable_flush_from_video_out(void *this_gen, xine_cfg_entry_t *entry) {
@@ -2967,6 +2999,11 @@ static void vo_speed_change_cb (void *this_gen, int new_speed) {
   }
   this->trigger_drawing.speed = new_speed;
   pthread_mutex_unlock (&this->trigger_drawing.mutex);
+
+  pthread_mutex_lock (&this->display_queue.mutex);
+  vo_update_max_frame_rate (this, new_speed);
+  pthread_mutex_unlock (&this->display_queue.mutex);
+
   xprintf (&this->xine->x, XINE_VERBOSITY_DEBUG, LOG_MODULE ": new speed %d.\n", new_speed);
 }
 
@@ -3299,6 +3336,14 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
 
   this->xine->port_ticket->revoke_cb_register (this->xine->port_ticket, vo_ticket_revoked, this);
 
+  this->display_queue.max_frame_rate =
+    xine->config->register_num (xine->config, "video.output.max_frame_rate", 0,
+    _("Limit output frame rate"),
+    _("If not 0, limit output frame rate to this value, without extra jitter.\n"
+      "Try 40 to save power, and/or to deal with a slow driver.\n"
+      "Otherwise, current screen refresh rate plus 5 may be a good idea ;-)\n"),
+    20, video_out_set_max_frame_rate, this);
+
   this->warn_skipped_threshold =
     xine->config->register_num (xine->config, "engine.performance.warn_skipped_threshold", 10,
     _("percentage of skipped frames to tolerate"),
@@ -3359,5 +3404,8 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
 
   }
 
+  vo_update_max_frame_rate (this, this->trigger_drawing.speed);
+
   return &this->vo;
 }
+
