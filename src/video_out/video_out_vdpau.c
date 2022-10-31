@@ -3294,7 +3294,7 @@ static vo_driver_t *vdpau_open_plugin (video_driver_class_t *class_gen, const vo
 
   this->vo_driver.new_grab_video_frame = config->register_bool (config,
     "video.output.vdpau_process_snapshots", 0,
-    _("vdpau: make snapshots like visible on screen"),
+    _("vdpau: take snapshots as shown on the screen"),
     _("If set, snapshots will be scaled, cropped, padded and subtitled.\n"
       "Otherwise, you get the pure original video image.\n"),
     10, vdpau_set_process_snapshots, this) ? vdpau_new_grab_video_frame : NULL;
