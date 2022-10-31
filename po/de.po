@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.2.2\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2022-10-28 23:14+0200\n"
+"POT-Creation-Date: 2022-10-29 23:00+0200\n"
 "PO-Revision-Date: 2007-04-18 11:00+0200\n"
 "Last-Translator: Torsten Jager <t.jager@gmx.de>\n"
 "Language-Team: German <de@li.org>\n"
@@ -5679,7 +5679,7 @@ msgstr ""
 "Rauschminderung und Schärfen nur bei SD.\n"
 
 #: src/video_out/video_out_vdpau.c
-msgid "vdpau: make snapshots like visible on screen"
+msgid "vdpau: take snapshots as shown on the screen"
 msgstr "vdpau: Mache Schnappschüsse wie auf dem Bildschirm gezeigt"
 
 #: src/video_out/video_out_vdpau.c
