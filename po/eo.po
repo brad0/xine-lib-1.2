@@ -12,14 +12,14 @@ msgid ""
 msgstr ""
 "Project-Id-Version: eo\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2022-03-09 14:27+0200\n"
+"POT-Creation-Date: 2022-11-02 20:48+0100\n"
 "PO-Revision-Date: 2007-05-24 17:57+0200\n"
 "Last-Translator: Antonio C. Codazzi <f_sophia@libero.it>\n"
 "Language-Team:  <it@li.org>\n"
-"Language: eo\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Language: \n"
 "X-Generator: KBabel 1.0.2\n"
 "Plural-Forms:  nplurals=2; plural=(n != 1);\n"
 
@@ -922,8 +922,8 @@ msgstr "ffmpeg_audio_dec: agordo de bufro je %d por eviti troon.\n"
 #, c-format
 msgid "ffmpeg_audio_dec: couldn't find ffmpeg decoder for buf type 0x%X\n"
 msgstr ""
-"ffmpeg_audio_dec: estas neeble trovi malkodilo de ffmpeg por bufrospeco 0x"
-"%X\n"
+"ffmpeg_audio_dec: estas neeble trovi malkodilo de ffmpeg por bufrospeco 0x%"
+"X\n"
 
 #: src/combined/ffmpeg/ff_audio_decoder.c
 #, c-format
@@ -1012,8 +1012,8 @@ msgstr ""
 #, c-format
 msgid "ffmpeg_video_dec: couldn't find ffmpeg decoder for buf type 0x%X\n"
 msgstr ""
-"ffmpeg_video_dec: estas neeble trovi malkodilo de ffmpeg por bufrospeco 0x"
-"%X\n"
+"ffmpeg_video_dec: estas neeble trovi malkodilo de ffmpeg por bufrospeco 0x%"
+"X\n"
 
 #: src/combined/ffmpeg/ff_video_decoder.c
 #, c-format
@@ -1109,6 +1109,7 @@ msgid "If the machine freezes on mpeg2 decoding use mpeg2 software decoding."
 msgstr ""
 
 #: src/combined/ffmpeg/ff_video_decoder.c
+#: src/video_out/vaapi/xine_hw_frame_vaapi.c
 msgid "Enable VAAPI"
 msgstr ""
 
@@ -4246,6 +4247,20 @@ msgstr "tipargrando por fermitaj ĉapitroj"
 msgid "HEVC video decoder plugin"
 msgstr "tipargrando por fermitaj ĉapitroj"
 
+#: src/video_dec/libvdpau/alterh264_decode.c
+msgid "vdpau: reopen decoder on seek"
+msgstr ""
+
+#: src/video_dec/libvdpau/alterh264_decode.c
+msgid "Some drivers crash without this."
+msgstr ""
+
+#: src/video_dec/libvdpau/alterh264_decode.c
+msgid ""
+"vdpau_h264_alter: H264 decoder plugin using VDPAU hardware decoding.\n"
+"Must be used along with video_out_vdpau."
+msgstr ""
+
 #: src/video_dec/libvdpau/vdpau_h264.c
 msgid ""
 "vdpau_h264: h264 decoder plugin using VDPAU hardware decoding.\n"
@@ -4340,6 +4355,21 @@ msgstr ""
 
 #: src/video_out/opengl/xine_glx.c
 msgid "GL provider (GLX)"
+msgstr ""
+
+#: src/video_out/vaapi/xine_hw_frame_vaapi.c
+msgid ""
+"Enable VAAPI video decoding with any video output driver. When disabled, "
+"only vaapi video output driver uses VAAPI accelerated decoding. Currently "
+"only opengl2 video output driver supports this."
+msgstr ""
+
+#: src/video_out/vaapi/xine_hw_frame_vaapi.c src/video_out/video_out_vaapi.c
+msgid "vaapi: set vaapi_guarded_render to 0 ( no ) 1 ( yes )"
+msgstr ""
+
+#: src/video_out/vaapi/xine_hw_frame_vaapi.c
+msgid "VAAPI frame provider"
 msgstr ""
 
 #: src/video_out/video_out_aa.c
@@ -4587,6 +4617,22 @@ msgstr ""
 msgid ""
 "Set to true if you want bicubic scaling.\n"
 "\n"
+msgstr ""
+
+#: src/video_out/video_out_opengl2.c
+msgid "opengl2: video scale mode"
+msgstr ""
+
+#: src/video_out/video_out_opengl2.c
+msgid ""
+"0: Simple. Very fast, very sharp,\n"
+"   but also stairsteps, uneven lines, and flickering movement.\n"
+"\n"
+"1: Linear blending. Fast, very smooth, but also a bit blurry.\n"
+"\n"
+"2: Catmullrom blending. Very smooth, sharp, but needs fast hardware.\n"
+"\n"
+"3: Cosinus blending. Smooth, very sharp, but needs fast hardware.\n"
 msgstr ""
 
 #: src/video_out/video_out_opengl2.c
@@ -4841,10 +4887,6 @@ msgid "vaapi: set deinterlace to 0 ( none ), 1 ( top field ), 2 ( bob )."
 msgstr ""
 
 #: src/video_out/video_out_vaapi.c
-msgid "vaapi: set vaapi_guarded_render to 0 ( no ) 1 ( yes )"
-msgstr ""
-
-#: src/video_out/video_out_vaapi.c
 msgid ""
 "vaapi: set scaling level to : default (default) fast (fast) hq (HQ) nla "
 "(anamorphic)"
@@ -4985,13 +5027,25 @@ msgid ""
 msgstr ""
 
 #: src/video_out/video_out_vdpau.c
-msgid "vdpau: make snapshots like visible on screen"
+msgid "vdpau: take snapshots as shown on the screen"
 msgstr ""
 
 #: src/video_out/video_out_vdpau.c
 msgid ""
 "If set, snapshots will be scaled, cropped, padded and subtitled.\n"
 "Otherwise, you get the pure original video image.\n"
+msgstr ""
+
+#: src/video_out/video_out_vdpau.c
+msgid "vdpau: work around broken video mixer overlays"
+msgstr ""
+
+#: src/video_out/video_out_vdpau.c
+msgid ""
+"Some 2022 vdpau_radeonsi system driver crashes when showing\n"
+"subtitles or onscreen messages the regular way.\n"
+"The \"On\" setting is slightly slower but helps there.\n"
+"The \"Off\" setting avoids flicker on some other drivers.\n"
 msgstr ""
 
 #: src/video_out/video_out_vdpau.c
@@ -5860,13 +5914,6 @@ msgid "priority for %s decoder"
 msgstr "antaŭeco por %s malkodilo"
 
 #: src/xine-engine/load_plugins.c
-msgid ""
-"The priority provides a ranking in case some media can be handled by more "
-"than one decoder.\n"
-"A priority of 0 enables the decoder's default priority."
-msgstr ""
-
-#: src/xine-engine/load_plugins.c
 #, c-format
 msgid ""
 "load_plugins: demuxer plugin %s does not provide a priority, xine-lib will "
@@ -5949,6 +5996,13 @@ msgstr ""
 #: src/xine-engine/load_plugins.c
 #, c-format
 msgid "failed to remove new catalogue cache: %s\n"
+msgstr ""
+
+#: src/xine-engine/load_plugins.c
+msgid ""
+"The priority provides a ranking in case some media can be handled by more "
+"than one decoder.\n"
+"A priority of 0 enables the decoder's default priority."
 msgstr ""
 
 #: src/xine-engine/load_plugins.c
@@ -6189,6 +6243,17 @@ msgstr ""
 #: src/xine-engine/video_out.c
 #, c-format
 msgid "video_out: early wakeups: %d of %d\n"
+msgstr ""
+
+#: src/xine-engine/video_out.c
+msgid "Limit output frame rate"
+msgstr ""
+
+#: src/xine-engine/video_out.c
+msgid ""
+"If not 0, limit output frame rate to this value, without extra jitter.\n"
+"Try 40 to save power, and/or to deal with a slow driver.\n"
+"Otherwise, current screen refresh rate plus 5 may be a good idea ;-)\n"
 msgstr ""
 
 #: src/xine-engine/video_out.c
@@ -6592,7 +6657,6 @@ msgid ""
 "this copying. Usually, the best method is detected automatically."
 msgstr ""
 
-#, c-format
 #~ msgid "configfile: WARNING: backing up configfile to %s failed\n"
 #~ msgstr "configfile: ATENTU: reservado de configfile en %s malsukcesis\n"
 
