@@ -95,6 +95,12 @@ typedef struct {
   void            *data;
 } _cfg_cb_info_t;
 
+/* If a config entry had at least 1 callback and/or data ptr during its lifetime,
+ * then keep telling the application it need not restart on changes.
+ * Mark this state in enum_count field of serialized entry. */
+#define _CFG_DUMMY_DATA (void *)1
+#define _CFG_BIT_HAS_CALLBACKS 30
+
 typedef struct {
   uint32_t size;
   uint32_t used;
@@ -121,10 +127,11 @@ static int _cfg_cb_clear (cfg_entry_t *entry) {
         n += relay->used;
         free (relay);
       }
-    } else {
-      n += entry->callback ? 1 : 0;
+      entry->callback_data = _CFG_DUMMY_DATA;
+    } else if (entry->callback) {
+      n += 1;
+      entry->callback_data = _CFG_DUMMY_DATA;
     }
-    entry->callback_data = NULL;
     entry->callback = NULL;
   }
   return n;
@@ -140,10 +147,11 @@ static int _cfg_cb_clear_report (xine_t *xine, cfg_entry_t *entry) {
         n += relay->used;
         free (relay);
       }
-    } else {
-      n += entry->callback ? 1 : 0;
+      entry->callback_data = _CFG_DUMMY_DATA;
+    } else if (entry->callback) {
+      n += 1;
+      entry->callback_data = _CFG_DUMMY_DATA;
     }
-    entry->callback_data = NULL;
     entry->callback = NULL;
     if ((n > have) && xine)
       xprintf (xine, XINE_VERBOSITY_DEBUG, "configfile: %d orphaned callbacks for %s.\n", n - have, entry->key);
@@ -180,7 +188,7 @@ static int _cfg_cb_d_rem (cfg_entry_t *entry, xine_config_cb_t callback, void *d
     } else {
       if ((callback == entry->callback) && PTR_IN_RANGE (entry->callback_data, data, data_size)) {
         n++;
-        entry->callback_data = NULL;
+        entry->callback_data = _CFG_DUMMY_DATA;
         entry->callback = NULL;
       }
     }
@@ -216,7 +224,7 @@ static int _cfg_cb_rem (cfg_entry_t *entry, xine_config_cb_t callback) {
     } else {
       if (callback == entry->callback) {
         n++;
-        entry->callback_data = NULL;
+        entry->callback_data = _CFG_DUMMY_DATA;
         entry->callback = NULL;
       }
     }
@@ -253,7 +261,7 @@ static int _cfg_d_rem (cfg_entry_t *entry, void *data, size_t data_size) {
     } else {
       if (PTR_IN_RANGE (entry->callback_data, data, data_size)) {
         n++;
-        entry->callback_data = NULL;
+        entry->callback_data = _CFG_DUMMY_DATA;
         entry->callback = NULL;
       }
     }
@@ -279,8 +287,12 @@ static void _cfg_cb_add (cfg_entry_t *entry, xine_config_cb_t callback, void *da
   _cfg_cb_relay_t *relay;
   _cfg_cb_info_t *info;
 
-  if (!callback)
+  if (!callback) {
+    if (!data || entry->callback)
+      return;
+    entry->callback_data = data;
     return;
+  }
 
   if (!entry->callback) {
     entry->callback = callback;
@@ -2093,6 +2105,7 @@ static char* config_get_serialized_entry (config_values_t *this, const char *key
     uint32_t help_len        = entry->help        ? xine_ref_string_len (entry->help) : 0;
     uint32_t value_len[256];
     uint32_t value_count, i;
+    uint32_t has_callbacks   = (entry->callback || entry->callback_data) ? (1 << _CFG_BIT_HAS_CALLBACKS) : 0;
     char   **cur_value;
 
     /* 6 integers: value (4 bytes)
@@ -2138,7 +2151,7 @@ static char* config_get_serialized_entry (config_values_t *this, const char *key
     put_string (&q, entry->help, help_len);
 
     /* the enum stuff */
-    put_int (&q, value_count);
+    put_int (&q, value_count + has_callbacks);
     cur_value = entry->enum_values;
     for (i = 0; i < value_count; i++) {
       put_string (&q, *cur_value, value_len[i]);
@@ -2184,6 +2197,7 @@ static char* config_register_serialized_entry (config_values_t *this, const char
     int      type, range_min, range_max, exp_level, num_default, num_value;
     uint32_t klen, sdlen, dlen, hlen, ylen;
     char    *key, *str_default, *description, *help;
+    void    *callback_data;
     uint8_t *p;
     uint32_t left, value_count, i;
 
@@ -2215,6 +2229,8 @@ static char* config_register_serialized_entry (config_values_t *this, const char
     get_string (help, hlen);
 
     value_count = _X_LE_32 (p); p[0] = 0; p += 4;
+    callback_data = (void *)(uintptr_t)(value_count >> _CFG_BIT_HAS_CALLBACKS);
+    value_count &= ~(1 << _CFG_BIT_HAS_CALLBACKS);
     if (value_count > 256)
       break;
     if (left < value_count * 4)
@@ -2258,13 +2274,13 @@ static char* config_register_serialized_entry (config_values_t *this, const char
           case 0:
             if (this->register_string == config_register_string)
               break;
-            this->register_string (this, key, str_default, description, help, exp_level, NULL, NULL);
+            this->register_string (this, key, str_default, description, help, exp_level, NULL, callback_data);
             ylen = 1;
             break;
           default:
             if (this->register_filename == config_register_filename)
               break;
-            this->register_filename (this, key, str_default, num_value, description, help, exp_level, NULL, NULL);
+            this->register_filename (this, key, str_default, num_value, description, help, exp_level, NULL, callback_data);
             ylen = 1;
             break;
         }
@@ -2272,25 +2288,25 @@ static char* config_register_serialized_entry (config_values_t *this, const char
       case XINE_CONFIG_TYPE_RANGE:
         if (this->register_range == config_register_range)
           break;
-        this->register_range (this, key, num_default, range_min, range_max, description, help, exp_level, NULL, NULL);
+        this->register_range (this, key, num_default, range_min, range_max, description, help, exp_level, NULL, callback_data);
         ylen = 1;
         break;
       case XINE_CONFIG_TYPE_ENUM:
         if (this->register_enum == config_register_enum)
           break;
-        this->register_enum (this, key, num_default, enum_values, description, help, exp_level, NULL, NULL);
+        this->register_enum (this, key, num_default, enum_values, description, help, exp_level, NULL, callback_data);
         ylen = 1;
         break;
       case XINE_CONFIG_TYPE_NUM:
         if (this->register_num == config_register_num)
           break;
-        this->register_num (this, key, num_default, description, help, exp_level, NULL, NULL);
+        this->register_num (this, key, num_default, description, help, exp_level, NULL, callback_data);
         ylen = 1;
         break;
       case XINE_CONFIG_TYPE_BOOL:
         if (this->register_bool == config_register_bool)
           break;
-        this->register_bool (this, key, num_default, description, help, exp_level, NULL, NULL);
+        this->register_bool (this, key, num_default, description, help, exp_level, NULL, callback_data);
         ylen = 1;
         break;
       default:
@@ -2303,6 +2319,8 @@ static char* config_register_serialized_entry (config_values_t *this, const char
 
         pthread_mutex_lock (&this->config_lock);
         entry = config_insert (this, key, exp_level);
+        if (entry && !entry->entry.callback && !entry->entry.callback_data)
+          entry->entry.callback_data = callback_data;
         if (entry && (entry->entry.type == XINE_CONFIG_TYPE_UNKNOWN)) {
           char *s;
           /* new entry */
@@ -2571,4 +2589,3 @@ int _x_config_change_opt(config_values_t *config, const char *opt) {
   free(key);
   return handled;
 }
-

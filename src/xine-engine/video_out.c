@@ -2403,6 +2403,18 @@ static void paused_loop( vos_t *this, int64_t vpts )
   vo_free_queue_read_unlock (this);
 }
 
+static void video_out_set_warn_skipped_threshold (void *this_gen, xine_cfg_entry_t *entry) {
+  vos_t *this = (vos_t *)this_gen;
+  /* no lock here will merely delay changes a bit. */
+  this->warn_skipped_threshold = entry->num_value;
+}
+
+static void video_out_set_warn_discarded_threshold (void *this_gen, xine_cfg_entry_t *entry) {
+  vos_t *this = (vos_t *)this_gen;
+  /* no lock here will merely delay changes a bit. */
+  this->warn_discarded_threshold = entry->num_value;
+}
+
 static void video_out_set_max_frame_rate (void *this_gen, xine_cfg_entry_t *entry) {
   vos_t *this = (vos_t *)this_gen;
   pthread_mutex_lock (&this->display_queue.mutex);
@@ -3349,13 +3361,13 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
     _("percentage of skipped frames to tolerate"),
     _("When more than this percentage of frames are not shown, because they "
       "were not decoded in time, xine sends a notification."),
-    20, NULL, NULL);
+    20, video_out_set_warn_skipped_threshold, this);
   this->warn_discarded_threshold =
     xine->config->register_num (xine->config, "engine.performance.warn_discarded_threshold", 10,
     _("percentage of discarded frames to tolerate"),
     _("When more than this percentage of frames are not shown, because they "
       "were not scheduled for display in time, xine sends a notification."),
-    20, NULL, NULL);
+    20, video_out_set_warn_discarded_threshold, this);
 
   if (grabonly) {
 
