@@ -42,6 +42,8 @@ struct xine_sarray_s {
   unsigned int              last_add[2];
   unsigned int              first_test;
   unsigned int              same_dir;
+  unsigned int              unique_test;
+  unsigned int              add_here;
   struct {
     int                    *table;
     xine_sarray_hash_func_t user_get;
@@ -97,53 +99,78 @@ static int _xine_sarray_find_default (xine_sarray_t *sarray, void *key) {
 
   while (b != e) {
     int d = sarray->comparator (key, sarray->chunk[m]);
-    if (d == 0)
+    if (d == 0) {
+      sarray->add_here = m;
       return m; /* found */
+    }
     if (d < 0)
       e = m;
     else
       b = m + 1;
     m = (b + e) >> 1;
   }
+  sarray->add_here = m;
   return ~m; /* not found */
 }
 
 static int _xine_sarray_find_first (xine_sarray_t *sarray, void *key) {
   unsigned int b = sarray->hash.start, e = sarray->hash.stop, m = sarray->first_test;
-  int found = 0;
 
   while (b != e) {
     int d = sarray->comparator (key, sarray->chunk[m]);
-    if (d == 0) {
-      found = 1;
+    if (d == 0)
+      break;
+    if (d < 0)
       e = m;
-    } else if (d < 0) {
-      e = m;
-    } else {
+    else
       b = m + 1;
-    }
     m = (b + e) >> 1;
   }
-  return found ? m : ~m;
+  sarray->add_here = m;
+  if (b == e)
+    return ~m;
+  e = m;
+  m = (b + e) >> 1;
+  while (b != e) {
+    int d = sarray->comparator (key, sarray->chunk[m]);
+    if (d <= 0)
+      e = m;
+    else
+      b = m + 1;
+    m = (b + e) >> 1;
+  }
+  sarray->add_here = b;
+  return b;
 }
 
 static int _xine_sarray_find_last (xine_sarray_t *sarray, void *key) {
   unsigned int b = sarray->hash.start, e = sarray->hash.stop, m = sarray->first_test;
-  int found = 0;
 
   while (b != e) {
     int d = sarray->comparator (key, sarray->chunk[m]);
-    if (d == 0) {
-      found = 1;
-      b = m + 1;
-    } else if (d < 0) {
+    if (d == 0)
+      break;
+    if (d < 0)
       e = m;
-    } else {
+    else
       b = m + 1;
-    }
     m = (b + e) >> 1;
   }
-  return found ? m : ~m;
+  sarray->add_here = m;
+  if (b == e)
+    return ~m;
+  b = m + 1;
+  m = (b + e) >> 1;
+  while (b != e) {
+    int d = sarray->comparator (key, sarray->chunk[m]);
+    if (d < 0)
+      e = m;
+    else
+      b = m + 1;
+    m = (b + e) >> 1;
+  }
+  sarray->add_here = b;
+  return b - 1;
 }
 
 int xine_sarray_binary_search (xine_sarray_t *sarray, void *key) {
@@ -191,6 +218,8 @@ xine_sarray_t *xine_sarray_new (size_t initial_size, xine_sarray_comparator_t co
   new_sarray->mode       = XINE_SARRAY_MODE_DEFAULT;
   new_sarray->hash.get   = _xine_sarray_hash_none;
   new_sarray->hash.size  = 1;
+  new_sarray->unique_test = 0;
+  new_sarray->add_here    = 0;
 
   return new_sarray;
 }
@@ -235,6 +264,7 @@ void xine_sarray_set_mode (xine_sarray_t *sarray, unsigned int mode) {
     sarray->find = (mode & XINE_SARRAY_MODE_FIRST) ? _xine_sarray_find_first
                  : (mode & XINE_SARRAY_MODE_LAST)  ? _xine_sarray_find_last
                  : _xine_sarray_find_default;
+    sarray->unique_test = (mode & XINE_SARRAY_MODE_UNIQUE) ? 1 << (sizeof (sarray->unique_test) * 8 - 1) : 0;
   }
 }
 
@@ -280,11 +310,14 @@ void xine_sarray_move_location (xine_sarray_t *sarray, void *new_ptr, unsigned i
   }
 }
 
-void xine_sarray_remove (xine_sarray_t *sarray, unsigned int position) {
+void *xine_sarray_remove (xine_sarray_t *sarray, unsigned int position) {
+  void *item = NULL;
+
   if (sarray) {
     if (position < sarray->size) {
-      void **here = sarray->chunk + position, *item = sarray->chunk[position];
+      void **here = sarray->chunk + position;
       unsigned int u = sarray->size - position - 1;
+      item = *here;
       while (u--) {
         here[0] = here[1];
         here++;
@@ -296,6 +329,7 @@ void xine_sarray_remove (xine_sarray_t *sarray, unsigned int position) {
       _xine_sarray_hash_remove (sarray, item);
     }
   }
+  return item;
 }
 
 int xine_sarray_remove_ptr (xine_sarray_t *sarray, void *ptr) {
@@ -325,7 +359,9 @@ int xine_sarray_remove_ptr (xine_sarray_t *sarray, void *ptr) {
   return ~0;
 }
 
-static void _xine_sarray_insert (xine_sarray_t *sarray, unsigned int pos, void *value) {
+static void _xine_sarray_insert (xine_sarray_t *sarray, void *value) {
+  unsigned int pos = sarray->add_here;
+
   if (sarray->size + 1 > sarray->chunk_size) {
     size_t new_size;
     void **new_chunk;
@@ -376,24 +412,17 @@ static void _xine_sarray_insert (xine_sarray_t *sarray, unsigned int pos, void *
 int xine_sarray_add (xine_sarray_t *sarray, void *value) {
   if (sarray) {
     unsigned int pos2;
-    int pos1;
 
     sarray->hash.get (sarray, value);
     if ((sarray->same_dir >= 2) && (sarray->hash.value == sarray->hash.last_value))
       sarray->first_test = sarray->last_add[0];
     else
       sarray->first_test = (sarray->hash.start + sarray->hash.stop) >> 1;
-    pos1 = sarray->find (sarray, value);
-    if (pos1 >= 0) {
-      if (sarray->mode & XINE_SARRAY_MODE_UNIQUE)
-        return ~pos1;
-      pos2 = pos1;
-    } else {
-      pos2 = ~pos1;
-    }
-    _xine_sarray_insert (sarray, pos2, value);
-    return pos2;
+    pos2 = ~sarray->find (sarray, value);
+    if (pos2 & sarray->unique_test)
+      return pos2;
+    _xine_sarray_insert (sarray, value);
+    return sarray->add_here;
   }
   return 0;
 }
-
