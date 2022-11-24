@@ -105,6 +105,8 @@ typedef struct video_overlay_s {
 
   xine_t                   *xine;
 
+  int64_t                   last_vpts;
+
   struct {
     video_overlay_event_t   buf[MAX_EVENTS];
     pthread_mutex_t         mutex;
@@ -113,6 +115,8 @@ typedef struct video_overlay_s {
 
   struct {
     video_overlay_object_t  buf[MAX_OBJECTS];
+#define _VOVL_FLAG_PENDING 1
+    uint8_t                 flags[MAX_OBJECTS];
     _video_overlay_node_t   indx_f[MAX_OBJECTS + _VOVL_LAST];
   }                         objects;
 
@@ -289,6 +293,10 @@ static int32_t video_overlay_add_event(video_overlay_manager_t *this_gen,  void 
     return -1;
   }
 
+  /* FIXME: find the stream this manager belongs to, and then ask its metronom? */
+  if (event->vpts <= 0)
+    event->vpts = this->last_vpts;
+
   pthread_mutex_lock (&this->event.mutex);
 
   if (xine_sarray_size (this->event.free) > 0) {
@@ -370,6 +378,8 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
 
   if (vpts <= 0)
     vpts = INT64_MAX;
+  else
+    this->last_vpts = vpts;
 
   pthread_mutex_lock (&this->event.mutex);
 
@@ -385,9 +395,15 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
       case OVERLAY_EVENT_SHOW:
         if (!event->object.overlay)
           break;
+        if (n1 < MAX_EVENTS)
+          h1[n1++] = handle;
         /* fall through */
+      case OVERLAY_EVENT_MENU_BUTTON:
+        this->objects.flags[handle] |= _VOVL_FLAG_PENDING;
+        break;
       case OVERLAY_EVENT_HIDE:
       case OVERLAY_EVENT_FREE_HANDLE:
+        this->objects.flags[handle] &= _VOVL_FLAG_PENDING;
         if (n1 < MAX_EVENTS)
           h1[n1++] = handle;
         break;
@@ -421,7 +437,7 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
 #ifdef LOG_DEBUG
         printf (LOG_MODULE ": SHOW SPU NOW\n");
 #endif
-        if (event->object.overlay != NULL) {
+        if (event->object.overlay) {
 #ifdef LOG_DEBUG
           video_overlay_print_overlay (event->object.overlay);
 #endif
@@ -438,7 +454,7 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
           this->objects.buf[handle].overlay = event->object.overlay;
           this->objects.buf[handle].pts = event->object.pts;
           event->object.overlay = NULL;
-          if (n2 < MAX_EVENTS)
+          if ((n2 < MAX_EVENTS) && (this->objects.flags[handle] & _VOVL_FLAG_PENDING))
             h2[n2++] = handle;
         }
         break;
@@ -448,7 +464,7 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
         printf (LOG_MODULE ": HIDE SPU NOW\n");
 #endif
         /* free any overlay associated with this event */
-        if (event->object.overlay != NULL) {
+        if (event->object.overlay) {
           set_argb_layer_ptr (&event->object.overlay->argb_layer, NULL);
 
           _x_freep (&event->object.overlay->rle);
@@ -461,7 +477,7 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
         printf (LOG_MODULE ": FREE SPU NOW\n");
 #endif
         /* free any overlay associated with this event */
-        if (event->object.overlay != NULL) {
+        if (event->object.overlay) {
           set_argb_layer_ptr (&event->object.overlay->argb_layer, NULL);
 
           _x_freep (&event->object.overlay->rle);
@@ -492,7 +508,7 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
           break;
         }
 #endif
-        if ((event->object.overlay != NULL) && (this->objects.buf[handle].overlay)) {
+        if (event->object.overlay && (this->objects.buf[handle].overlay)) {
           vo_overlay_t *overlay = this->objects.buf[handle].overlay;
           vo_overlay_t *event_overlay = event->object.overlay;
 
@@ -518,7 +534,7 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
 #endif
           /* for performance, we show no more than MAX_SHOWING (5) overlays at the same time.
            * also, menus usually cover much of the screen. give menus priority then. */
-          if (n1 < MAX_EVENTS)
+          if ((n1 < MAX_EVENTS) && (this->objects.flags[handle] & _VOVL_FLAG_PENDING))
             h1[n1++] = handle;
         } else {
           xprintf (this->xine, XINE_VERBOSITY_DEBUG,
@@ -828,6 +844,7 @@ video_overlay_manager_t *_x_video_overlay_new_manager (xine_t *xine) {
   xine_sarray_set_mode (this->event.wait, XINE_SARRAY_MODE_LAST);
 
 #ifndef HAVE_ZERO_SAFE_MEM
+  this->last_vpts = 0;
   for (i = 0; i < MAX_EVENTS; i++) {
     this->event.buf[i].object.overlay = NULL;
     this->event.buf[i].event_type = 0;
@@ -843,6 +860,7 @@ video_overlay_manager_t *_x_video_overlay_new_manager (xine_t *xine) {
     this->objects.buf[i].overlay = NULL;
     this->objects.buf[i].palette = NULL;
     this->objects.buf[i].palette_type = 0;
+    this->objects.flags[i] = 0;
 #endif
   }
 
