@@ -183,7 +183,7 @@ static void _vovl_event_free_put (video_overlay_t *this, uint32_t u) {
   this->event.list_free[_VOVL_EVENT_INDEX_LAST] = u;
 }
 
-static void add_showing_handle (video_overlay_t *this, int32_t handle) {
+static void add_showing_handle (video_overlay_t *this, int32_t handle, int changed) {
   /* already showing? */
   if (this->showing.indx_r[handle] < 0) {
     uint32_t n = this->showing.indx_f[_VOVL_FREE_FIRST].next;
@@ -193,11 +193,14 @@ static void add_showing_handle (video_overlay_t *this, int32_t handle) {
       this->showing.handle[n] = handle;
       this->showing.indx_r[handle] = n;
       _video_overlay_node_append (this->showing.indx_f, 1, n);
+      changed |= 1;
     } else {
+      changed = 0;
       xprintf (this->xine, XINE_VERBOSITY_DEBUG,
         LOG_MODULE ": (%d) not enough showing slots.\n", (int)handle);
     }
   }
+  this->showing.changed += changed;
 }
 
 static void remove_showing_handle (video_overlay_t *this, int32_t handle) {
@@ -208,6 +211,7 @@ static void remove_showing_handle (video_overlay_t *this, int32_t handle) {
     this->showing.handle[n] = -1;
     this->showing.indx_r[handle] = -1;
     _video_overlay_node_append (this->showing.indx_f, 0, n);
+    this->showing.changed++;
   }
 }
 
@@ -262,7 +266,6 @@ static void video_overlay_free_handle (video_overlay_manager_t *this_gen, int32_
   /* paranoia... */
   pthread_mutex_lock (&this->showing.mutex);
   remove_showing_handle (this,handle);
-  this->showing.changed++;
   pthread_mutex_unlock (&this->showing.mutex);
 
   n1 = 0;
@@ -350,16 +353,19 @@ static void _video_overlay_clip_trans (uint8_t *tab) {
  */
 static int32_t video_overlay_add_event(video_overlay_manager_t *this_gen,  void *event_gen ) {
   video_overlay_t *this = (video_overlay_t *) this_gen;
-  video_overlay_event_t *event = (video_overlay_event_t *)event_gen, *new_event;
+  video_overlay_event_t *event = (video_overlay_event_t *)event_gen;
   vo_overlay_t *new_overlay;
   uint32_t u;
 
   if (!this || !event)
     return -1;
-  if ((event->object.handle < 0) || (event->object.handle >= MAX_OBJECTS)) {
+  u = event->object.handle;
+  do {
+    if ((u < MAX_OBJECTS) && ((uint32_t)this->objects.buf[u].handle == u))
+      break;
     xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": add_event: invalid handle %d.\n", (int)event->object.handle);
     return -1;
-  }
+  } while (0);
 
   /* FIXME: find the stream this manager belongs to, and then ask its metronom? */
   if (event->vpts <= 0)
@@ -382,9 +388,9 @@ static int32_t video_overlay_add_event(video_overlay_manager_t *this_gen,  void 
   pthread_mutex_lock (&this->event.mutex_free);
   u = _vovl_event_free_get (this);
   pthread_mutex_unlock (&this->event.mutex_free);
-  new_event = (u < MAX_EVENTS) ? this->event.buf + u : NULL;
 
-  if (new_event) {
+  if (u < MAX_EVENTS) {
+    video_overlay_event_t *new_event = this->event.buf + u;
 
     /* optimize */
     if (event->vpts < this->event.first_vpts)
@@ -490,32 +496,38 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
 #endif
     switch (event->event_type) {
       case OVERLAY_EVENT_SHOW:
+        {
+          int changed = 0;
 #ifdef LOG_DEBUG
-        printf (LOG_MODULE ": SHOW SPU NOW\n");
+          printf (LOG_MODULE ": SHOW SPU NOW\n");
 #endif
-        if (event->object.overlay) {
+          if (event->object.overlay) {
+            /* set new image */
+            changed = 1;
 #ifdef LOG_DEBUG
-          video_overlay_print_overlay (event->object.overlay);
+            video_overlay_print_overlay (event->object.overlay);
 #endif
-          /* this->objects.buf[handle].overlay is about to be
-           * overwritten by this event data. make sure we free it if needed.
-           */
-          if (this->objects.buf[handle].overlay) {
-            /* it is legal to SHOW again with new image, without extra HIDE.
-            xprintf(this->xine, XINE_VERBOSITY_DEBUG,
-              LOG_MODULE ": (%d) object->overlay was not freed!\n", (int)handle);
-            */
-            set_argb_layer_ptr (&this->objects.buf[handle].overlay->argb_layer, NULL);
-            _x_freep (&this->objects.buf[handle].overlay->rle);
-            _x_freep (&this->objects.buf[handle].overlay);
+            /* this->objects.buf[handle].overlay is about to be
+             * overwritten by this event data. make sure we free it if needed.
+             */
+            if (this->objects.buf[handle].overlay) {
+              /* it is legal to SHOW again with new image, without extra HIDE.
+              xprintf(this->xine, XINE_VERBOSITY_DEBUG,
+                LOG_MODULE ": (%d) object->overlay was not freed!\n", (int)handle);
+              */
+              set_argb_layer_ptr (&this->objects.buf[handle].overlay->argb_layer, NULL);
+              _x_freep (&this->objects.buf[handle].overlay->rle);
+              _x_freep (&this->objects.buf[handle].overlay);
+            }
+            this->objects.buf[handle].overlay = event->object.overlay;
+            event->object.overlay = NULL;
           }
-
-          this->objects.buf[handle].handle = handle;
-          this->objects.buf[handle].overlay = event->object.overlay;
-          this->objects.buf[handle].pts = event->object.pts;
-          event->object.overlay = NULL;
-          this->showing.changed++;
-          add_showing_handle (this, handle);
+          /* it is also legal to re-SHOW after HIDE without a new image. */
+          if (this->objects.buf[handle].overlay) {
+            this->objects.buf[handle].handle = handle;
+            this->objects.buf[handle].pts = event->object.pts;
+            add_showing_handle (this, handle, changed);
+          }
         }
         break;
 
@@ -523,15 +535,13 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
 #ifdef LOG_DEBUG
         printf (LOG_MODULE ": HIDE SPU NOW\n");
 #endif
-        /* free any overlay associated with this event */
+        /* free any (unneeded) overlay associated with this event */
         if (event->object.overlay) {
           set_argb_layer_ptr (&event->object.overlay->argb_layer, NULL);
-
           _x_freep (&event->object.overlay->rle);
           _x_freep (&event->object.overlay);
-          this->showing.changed++;
-          remove_showing_handle (this, handle);
         }
+        remove_showing_handle (this, handle);
         break;
 
       case OVERLAY_EVENT_FREE_HANDLE:
@@ -541,13 +551,9 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
         /* free any overlay associated with this event */
         if (event->object.overlay) {
           set_argb_layer_ptr (&event->object.overlay->argb_layer, NULL);
-
           _x_freep (&event->object.overlay->rle);
           _x_freep (&event->object.overlay);
         }
-        /* this avoid removing this_event from the queue
-         * (it will be removed at the end of this loop) */
-        this->showing.changed++;
         remove_showing_handle (this, handle);
         event->object.handle = -1;
         if (!_vovl_bits_set (refs, handle))
@@ -571,42 +577,43 @@ static int video_overlay_event (video_overlay_t *this, int64_t vpts) {
           break;
         }
 #endif
-        if (event->object.overlay && (this->objects.buf[handle].overlay)) {
-          vo_overlay_t *overlay = this->objects.buf[handle].overlay;
-          vo_overlay_t *event_overlay = event->object.overlay;
-
+        if (event->object.overlay) {
+          if (this->objects.buf[handle].overlay) {
+            vo_overlay_t *overlay = this->objects.buf[handle].overlay;
+            vo_overlay_t *event_overlay = event->object.overlay;
 #ifdef LOG_DEBUG
-          printf (LOG_MODULE ": overlay present\n");
+            printf (LOG_MODULE ": overlay present\n");
 #endif
-          this->objects.buf[handle].handle = handle;
-          overlay->hili_top = event_overlay->hili_top;
-          overlay->hili_bottom = event_overlay->hili_bottom;
-          overlay->hili_left = event_overlay->hili_left;
-          overlay->hili_right = event_overlay->hili_right;
-          overlay->hili_color[0] = event_overlay->hili_color[0];
-          overlay->hili_color[1] = event_overlay->hili_color[1];
-          overlay->hili_color[2] = event_overlay->hili_color[2];
-          overlay->hili_color[3] = event_overlay->hili_color[3];
-          memcpy (&overlay->hili_trans[0], &event_overlay->hili_trans[0], 4);
-          overlay->hili_rgb_clut = event_overlay->hili_rgb_clut;
+            this->objects.buf[handle].handle = handle;
+            overlay->hili_top = event_overlay->hili_top;
+            overlay->hili_bottom = event_overlay->hili_bottom;
+            overlay->hili_left = event_overlay->hili_left;
+            overlay->hili_right = event_overlay->hili_right;
+            overlay->hili_color[0] = event_overlay->hili_color[0];
+            overlay->hili_color[1] = event_overlay->hili_color[1];
+            overlay->hili_color[2] = event_overlay->hili_color[2];
+            overlay->hili_color[3] = event_overlay->hili_color[3];
+            memcpy (&overlay->hili_trans[0], &event_overlay->hili_trans[0], 4);
+            overlay->hili_rgb_clut = event_overlay->hili_rgb_clut;
 #ifdef LOG_DEBUG
-          video_overlay_print_overlay (event->object.overlay);
+            video_overlay_print_overlay (event->object.overlay);
 #endif
-          /* for performance, we show no more than MAX_SHOWING (5) overlays at the same time.
-           * also, menus usually cover much of the screen. give menus priority then. */
-          this->showing.changed++;
-          add_showing_handle (this, handle);
+            add_showing_handle (this, handle, 1);
+          } else {
+            xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+              LOG_MODULE ": (%d) EVENT_MENU_BUTTON without base image.\n", (int)handle);
+          }
+          set_argb_layer_ptr (&event->object.overlay->argb_layer, NULL);
+          if (event->object.overlay->rle) {
+            _x_freep (&event->object.overlay->rle);
+            xprintf (this->xine, XINE_VERBOSITY_DEBUG,
+                LOG_MODULE ": (%d) warning: EVENT_MENU_BUTTON with rle data\n", (int)handle);
+          }
+          _x_freep (&event->object.overlay);
         } else {
           xprintf (this->xine, XINE_VERBOSITY_DEBUG,
-            LOG_MODULE ": (%d) EVENT_MENU_BUTTON without overlay.\n", (int)handle);
+            LOG_MODULE ": (%d) EVENT_MENU_BUTTON without button image.\n", (int)handle);
         }
-
-        if (event->object.overlay->rle) {
-          xprintf (this->xine, XINE_VERBOSITY_DEBUG,
-            LOG_MODULE ": (%d) warning: EVENT_MENU_BUTTON with rle data\n", (int)handle);
-          _x_freep (&event->object.overlay->rle);
-        }
-        _x_freep (&event->object.overlay);
         break;
 
       default:
