@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2010-2021 the xine project
+ * Copyright (C) 2010-2022 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -257,18 +257,11 @@ typedef struct dvb_spu_decoder_s {
 
   spu_dvb_descriptor_t spu_descriptor;
 
-  /* dvbsub_osd_mutex should be locked around all calls to this->osd_renderer->show()
-     and this->osd_renderer->hide() */
-  pthread_mutex_t       dvbsub_osd_mutex;
-
   char                 *pes_pkt_wrptr;
   unsigned int          pes_pkt_size;
 
   int64_t               vpts;
 
-  pthread_t             dvbsub_timer_thread;
-  struct timespec       dvbsub_hide_timeout;
-  pthread_cond_t        dvbsub_restart_timeout;
   dvbsub_func_t         dvbsub;
   int                   show;
 
@@ -367,7 +360,7 @@ static void do_plot (region_t *reg, int x, int y, unsigned char pixel)
 
   i = (y * reg->width) + x;
   /* do some clipping */
-  if (i < reg->width * reg->height) {
+  if (i < (unsigned int)(reg->width * reg->height)) {
     reg->img[i] = pixel;
     reg->empty = 0;
   }
@@ -921,95 +914,30 @@ static void process_display_definition_segment(dvbsub_func_t *dvbsub)
   }
 }
 
-/*
- *
- */
-
-static void unlock_mutex_cancellation_func(void *mutex_gen)
-{
-  pthread_mutex_t *mutex = (pthread_mutex_t*) mutex_gen;
-  pthread_mutex_unlock(mutex);
-}
-
-static void _hide_overlays_locked(dvb_spu_decoder_t *this)
-{
+static void _hide_overlays (dvb_spu_decoder_t *this) {
   unsigned int i;
   for (i = 0; i < this->dvbsub.max_regions; i++) {
-    if (this->dvbsub.regions[i].osd) {
-      this->stream->osd_renderer->hide( this->dvbsub.regions[i].osd, 0 );
-    }
+    if (this->dvbsub.regions[i].osd)
+      this->stream->osd_renderer->hide (this->dvbsub.regions[i].osd, 0);
   }
 }
 
-/* Thread routine that checks for subtitle timeout periodically.
-   To avoid unexpected subtitle hiding, calls to this->stream->osd_renderer->show()
-   should be in blocks like:
-
-   pthread_mutex_lock(&this->dvbsub_osd_mutex);
-   this->stream->osd_renderer->show(...);
-   this->dvbsub_hide_timeout.tv_sec = time(NULL) + timeout value;
-   pthread_cond_signal(&this->dvbsub_restart_timeout);
-   pthread_mutex_unlock(&this->dvbsub_osd_mutex);
-
-   This ensures that the timeout is changed with the lock held, and
-   that the thread is signalled to pick up the new timeout.
-*/
-static void* dvbsub_timer_func(void *this_gen)
-{
-  dvb_spu_decoder_t *this = (dvb_spu_decoder_t *) this_gen;
-  pthread_mutex_lock(&this->dvbsub_osd_mutex);
-
- /* If we're cancelled via pthread_cancel, unlock the mutex */
-  pthread_cleanup_push(unlock_mutex_cancellation_func, &this->dvbsub_osd_mutex);
-
-  while(1)
-  {
-    /* Record the current timeout, and wait - note that pthread_cond_timedwait
-       will unlock the mutex on entry, and lock it on exit */
-    struct timespec timeout = this->dvbsub_hide_timeout;
-    int result = pthread_cond_timedwait(&this->dvbsub_restart_timeout,
-                                        &this->dvbsub_osd_mutex,
-                                        &this->dvbsub_hide_timeout);
-    if(result == ETIMEDOUT &&
-       timeout.tv_sec == this->dvbsub_hide_timeout.tv_sec &&
-       timeout.tv_nsec == this->dvbsub_hide_timeout.tv_nsec)
-    {
-      /* We timed out, and no-one changed the timeout underneath us.
-         Hide the OSD, then wait until we're signalled. */
-      lprintf("thread hiding\n");
-      _hide_overlays_locked(this);
-
-      pthread_cond_wait(&this->dvbsub_restart_timeout, &this->dvbsub_osd_mutex);
-    }
-  }
-
-  pthread_cleanup_pop(1);
-  return NULL;
-}
-
-static void update_osd(dvb_spu_decoder_t *this, region_t *reg)
-{
-  if ( !reg->img ) {
-    if ( reg->osd ) {
-      pthread_mutex_lock( &this->dvbsub_osd_mutex );
-      this->stream->osd_renderer->free_object( reg->osd );
+static void update_osd (dvb_spu_decoder_t *this, region_t *reg) {
+  if (!reg->img) {
+    if (reg->osd) {
+      this->stream->osd_renderer->free_object (reg->osd);
       reg->osd = NULL;
-      pthread_mutex_unlock( &this->dvbsub_osd_mutex );
     }
     return;
   }
-
-  if ( reg->osd ) {
-    if ( reg->width!=reg->osd->width || reg->height!=reg->osd->height ) {
-      pthread_mutex_lock( &this->dvbsub_osd_mutex );
-      this->stream->osd_renderer->free_object( reg->osd );
+  if (reg->osd) {
+    if ((reg->width != reg->osd->width) || (reg->height != reg->osd->height)) {
+      this->stream->osd_renderer->free_object (reg->osd);
       reg->osd = NULL;
-      pthread_mutex_unlock( &this->dvbsub_osd_mutex );
     }
   }
-
-  if ( !reg->osd )
-    reg->osd = this->stream->osd_renderer->new_object( this->stream->osd_renderer, reg->width, reg->height );
+  if (!reg->osd)
+    reg->osd = this->stream->osd_renderer->new_object (this->stream->osd_renderer, reg->width, reg->height);
 }
 
 static void downscale_region_image( region_t *reg, unsigned char *dest, int dest_width )
@@ -1102,7 +1030,6 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
     }
   }
 
-  pthread_mutex_lock(&this->dvbsub_osd_mutex);
   lprintf("this->vpts=%"PRId64"\n",this->vpts);
   for (r = 0; r < this->dvbsub.max_regions; r++) {
     region_t *reg = &this->dvbsub.regions[r];
@@ -1112,7 +1039,8 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
       if (max_x <= this->dvbsub.dds.width && max_y <= this->dvbsub.dds.height)
         this->stream->osd_renderer->set_extent(reg->osd, this->dvbsub.dds.width, this->dvbsub.dds.height);
       this->stream->osd_renderer->set_position( reg->osd, this->dvbsub.page.regions[r].x, this->dvbsub.page.regions[r].y );
-      this->stream->osd_renderer->show( reg->osd, this->vpts );
+      this->stream->osd_renderer->show (reg->osd, this->vpts);
+      this->stream->osd_renderer->hide (reg->osd, this->vpts + this->dvbsub.page.page_time_out * 90000);
       lprintf("show region = %d\n",r);
     }
     else {
@@ -1122,18 +1050,7 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
       }
     }
   }
-  this->dvbsub_hide_timeout.tv_nsec = 0;
-  this->dvbsub_hide_timeout.tv_sec = time(NULL) + this->dvbsub.page.page_time_out;
   lprintf("page_time_out %d\n",this->dvbsub.page.page_time_out);
-  pthread_cond_signal(&this->dvbsub_restart_timeout);
-  pthread_mutex_unlock(&this->dvbsub_osd_mutex);
-}
-
-static void _hide_overlays(dvb_spu_decoder_t *this)
-{
-  pthread_mutex_lock(&this->dvbsub_osd_mutex);
-  _hide_overlays_locked(this);
-  pthread_mutex_unlock(&this->dvbsub_osd_mutex);
 }
 
 /*
@@ -1143,7 +1060,6 @@ static void _hide_overlays(dvb_spu_decoder_t *this)
 static void spudec_decode_data (spu_decoder_t * this_gen, buf_element_t * buf)
 {
   dvb_spu_decoder_t *this = (dvb_spu_decoder_t *) this_gen;
-  int new_i;
   /*int data_identifier, subtitle_stream_id;*/
   int segment_length, segment_type;
 
@@ -1199,15 +1115,15 @@ static void spudec_decode_data (spu_decoder_t * this_gen, buf_element_t * buf)
    * further backwards pts (see metronom_got_spu_packet) */
   if (buf->pts > 0) {
     metronom_t *metronom = this->stream->metronom;
-    int64_t vpts_offset = metronom->get_option( metronom, METRONOM_VPTS_OFFSET );
-    int64_t spu_offset = metronom->get_option( metronom, METRONOM_SPU_OFFSET );
-    int64_t vpts = (int64_t)(buf->pts)+vpts_offset+spu_offset;
+    int64_t vpts_offset = metronom->get_option (metronom, METRONOM_VPTS_OFFSET);
+    int64_t spu_offset  = metronom->get_option (metronom, METRONOM_SPU_OFFSET);
+    int64_t vpts = buf->pts + vpts_offset + spu_offset;
     metronom_clock_t *clock = this->stream->xine->clock;
-    int64_t curvpts = clock->get_current_time( clock );
+    int64_t curvpts = clock->get_current_time (clock);
     /* if buf->pts is unreliable, show page asap (better than nothing) */
     lprintf("spu_vpts=%"PRId64" - current_vpts=%"PRId64"\n", vpts, curvpts);
-    if ( vpts<=curvpts || (vpts-curvpts)>(5*90000) )
-      this->vpts = 0;
+    if ((vpts < curvpts) || (vpts - curvpts > 10 * 90000))
+      this->vpts = curvpts;
     else
       this->vpts = vpts;
   }
@@ -1216,57 +1132,60 @@ static void spudec_decode_data (spu_decoder_t * this_gen, buf_element_t * buf)
   /* this->vpts = 0; */
 
   /* process the pes section */
+  this->dvbsub.buf = this->pes_pkt;
+  this->dvbsub.i = 2;
+  /* data_identifier = this->dvbsub->buf[0] */
+  /* subtitle_stream_id = this->dvbsub->buf[1] */
 
-      this->dvbsub.buf = this->pes_pkt;
-      this->dvbsub.i = 2;
-      /*data_identifier = this->dvbsub->buf[0]*/
-      /*subtitle_stream_id = this->dvbsub->buf[1]*/
+  while (this->dvbsub.i <= (int)this->pes_pkt_size) {
+    const uint8_t *buf = this->dvbsub.buf;
+    int new_i;
+    /* SUBTITLING SEGMENT */
+    this->dvbsub.i++;
+    segment_type = buf[this->dvbsub.i++];
 
-      while (this->dvbsub.i <= (int)this->pes_pkt_size) {
-        /* SUBTITLING SEGMENT */
-        const uint8_t *buf = this->dvbsub.buf;
-        this->dvbsub.i++;
-        segment_type = buf[this->dvbsub.i++];
+    this->dvbsub.page.page_id = (buf[this->dvbsub.i] << 8) | buf[this->dvbsub.i + 1];
+    segment_length = (buf[this->dvbsub.i + 2] << 8) | buf[this->dvbsub.i + 3];
+    new_i = this->dvbsub.i + segment_length + 4;
 
-        this->dvbsub.page.page_id = (buf[this->dvbsub.i] << 8) | buf[this->dvbsub.i + 1];
-        segment_length = (buf[this->dvbsub.i + 2] << 8) | buf[this->dvbsub.i + 3];
-        new_i = this->dvbsub.i + segment_length + 4;
-
-        /* only process complete segments */
-        if(new_i > (this->pes_pkt_wrptr - this->pes_pkt))
+    /* only process complete segments */
+    if (new_i > (this->pes_pkt_wrptr - this->pes_pkt))
+      break;
+    /* verify we've the right segment */
+    if (this->dvbsub.page.page_id == this->spu_descriptor.comp_page_id) {
+      /* SEGMENT_DATA_FIELD */
+      switch (segment_type & 0xff) {
+        case 0x10:
+          process_page_composition_segment (&this->dvbsub);
           break;
-        /* verify we've the right segment */
-        if (this->dvbsub.page.page_id == this->spu_descriptor.comp_page_id) {
-          /* SEGMENT_DATA_FIELD */
-          switch (segment_type & 0xff) {
-            case 0x10:
-              process_page_composition_segment (&this->dvbsub);
-              break;
-            case 0x11:
-              process_region_composition_segment (&this->dvbsub);
-              break;
-            case 0x12:
-              process_CLUT_definition_segment(&this->dvbsub);
-              break;
-            case 0x13:
-              process_object_data_segment (&this->dvbsub);
-              break;
-            case 0x14:
-              process_display_definition_segment(&this->dvbsub);
-              break;
-            case 0x80:          /* Page is now completely rendered */
-              recalculate_trans(this);
-              draw_subtitles( this );
-              break;
-            case 0xFF:          /* stuffing */
-              break;
-            default:
-              return;
-              break;
-          }
-        }
-        this->dvbsub.i = new_i;
+        case 0x11:
+          process_region_composition_segment (&this->dvbsub);
+          break;
+        case 0x12:
+          process_CLUT_definition_segment (&this->dvbsub);
+          break;
+        case 0x13:
+          process_object_data_segment (&this->dvbsub);
+          break;
+        case 0x14:
+          process_display_definition_segment (&this->dvbsub);
+          break;
+        case 0x80:
+          /* Page is now completely rendered */
+          recalculate_trans (this);
+          draw_subtitles (this);
+          break;
+        case 0xFF:
+          /* stuffing */
+          break;
+        default:
+          xprintf (this->stream->xine, XINE_VERBOSITY_LOG,
+            "spudvb: unknown segment type %d\n", segment_type & 0xff);
+          break;
       }
+    }
+    this->dvbsub.i = new_i;
+  }
 }
 
 static void spudec_reset (spu_decoder_t * this_gen)
@@ -1294,13 +1213,10 @@ static void spudec_dispose_stopped (dvb_spu_decoder_t * this)
 {
   unsigned int i;
 
-  pthread_mutex_destroy(&this->dvbsub_osd_mutex);
-  pthread_cond_destroy(&this->dvbsub_restart_timeout);
-
   for ( i=0; i<MAX_REGIONS; i++ ) {
-    _x_freep( &this->dvbsub.regions[i].img );
-    if ( this->dvbsub.regions[i].osd )
-      this->stream->osd_renderer->free_object( this->dvbsub.regions[i].osd );
+    _x_freep (&this->dvbsub.regions[i].img);
+    if (this->dvbsub.regions[i].osd)
+      this->stream->osd_renderer->free_object (this->dvbsub.regions[i].osd);
   }
 
   sparse_array_delete (&this->dvbsub.object_pos);
@@ -1311,9 +1227,6 @@ static void spudec_dispose_stopped (dvb_spu_decoder_t * this)
 static void spudec_dispose (spu_decoder_t * this_gen)
 {
   dvb_spu_decoder_t *this = (dvb_spu_decoder_t *) this_gen;
-
-  pthread_cancel(this->dvbsub_timer_thread);
-  pthread_join(this->dvbsub_timer_thread, NULL);
 
   spudec_dispose_stopped(this);
 }
@@ -1337,9 +1250,6 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
 
   this->stream = stream;
 
-  pthread_mutex_init(&this->dvbsub_osd_mutex, NULL);
-  pthread_cond_init(&this->dvbsub_restart_timeout, NULL);
-
 #ifndef HAVE_ZERO_SAFE_MEM
   for (i = 0; i < MAX_REGIONS; i++) {
     this->dvbsub.regions[i].img = NULL;
@@ -1360,15 +1270,6 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
   }
 
   sparse_array_new (&this->dvbsub.object_pos);
-
-  this->dvbsub_hide_timeout.tv_nsec = 0;
-  this->dvbsub_hide_timeout.tv_sec = time(NULL);
-
-  if (pthread_create(&this->dvbsub_timer_thread, NULL, dvbsub_timer_func, this)) {
-    xprintf (stream->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": pthread_create() failed\n");
-    spudec_dispose_stopped(this);
-    return NULL;
-  }
 
   for (i = 0; i < MAX_REGIONS; i++) {
     this->dvbsub.regions[i].version_number = 0xff;
