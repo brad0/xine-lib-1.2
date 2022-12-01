@@ -244,6 +244,7 @@ typedef struct {
   region_t              regions[MAX_REGIONS];
   clut_union_t          colours[MAX_REGIONS*256];
   unsigned char         trans[MAX_REGIONS*256];
+  int                   color_gen;
   struct {
     unsigned char         lut24[4], lut28[4], lut48[16];
   }                     lut[MAX_REGIONS];
@@ -320,6 +321,8 @@ static void reset_clut (dvbsub_func_t *dvbsub)
     for (i = 0; i < 16; ++i)
       dvbsub->lut[r].lut48[i] = i | i << 4;
   }
+
+  dvbsub->color_gen = 0;
 }
 
 static void update_region (region_t *reg, int region_id, int region_width, int region_height, int fill, int fill_color)
@@ -591,6 +594,7 @@ static void set_clut(dvbsub_func_t *dvbsub, int CLUT_id,int CLUT_entry_id,int Y_
   dvbsub->colours[(CLUT_id*256)+CLUT_entry_id].c.cr  = Cr_value;
   dvbsub->colours[(CLUT_id*256)+CLUT_entry_id].c.cb  = Cb_value;
   dvbsub->colours[(CLUT_id*256)+CLUT_entry_id].c.foo = T_value;
+  dvbsub->color_gen = 0;
 }
 
 static void process_CLUT_definition_segment(dvbsub_func_t *dvbsub) {
@@ -951,22 +955,9 @@ static void downscale_region_image( region_t *reg, unsigned char *dest, int dest
   }
 }
 
-static void recalculate_trans (dvb_spu_decoder_t *this)
-{
-  dvbsub_func_t *const dvbsub = &this->dvbsub;
-  xine_spu_opacity_t opacity;
-  unsigned int i;
-
-  _x_spu_get_opacity (this->stream->xine, &opacity);
-  for (i = 0; i < dvbsub->max_regions * 256; ++i) {
-    /* ETSI-300-743 says "full transparency if Y == 0". */
-    if (dvbsub->colours[i].c.y == 0)
-      dvbsub->trans[i] = 0;
-    else {
-      int v = _x_spu_calculate_opacity (&dvbsub->colours[i].c, dvbsub->colours[i].c.foo, &opacity);
-      dvbsub->trans[i] = v * 14 / 255 + 1;
-    }
-  }
+static void recalculate_trans (dvb_spu_decoder_t *this) {
+  _x_spu_dvb_opacity (this->stream->xine, this->dvbsub.trans,
+    &this->dvbsub.colours[0].c, &this->dvbsub.color_gen, this->dvbsub.max_regions * 256);
 }
 
 static void draw_subtitles (dvb_spu_decoder_t * this)
@@ -1255,6 +1246,7 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
     this->dvbsub.regions[i].img = NULL;
     this->dvbsub.regions[i].osd = NULL;
   }
+  this->dvbsub.color_gen = 0;
 #endif
 
   {
