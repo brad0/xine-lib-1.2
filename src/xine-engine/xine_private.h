@@ -524,6 +524,15 @@ typedef struct {
   struct {
     char                    *decoder_pri_help;
   }                          strings;
+
+  struct {
+    /* 0 ... 100% */
+    int                      black, color;
+    /* up 1 per config change */
+    int                      gen;
+    /* 0 ... 15 */
+    uint8_t                  tab[256 * 2];
+  }                          dvbsub;
 } xine_private_t;
   
 typedef struct xine_stream_private_st {
