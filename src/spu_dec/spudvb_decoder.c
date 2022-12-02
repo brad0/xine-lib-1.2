@@ -242,9 +242,11 @@ typedef struct {
   page_t                page;
   dds_t                 dds;
   region_t              regions[MAX_REGIONS];
-  clut_union_t          colours[MAX_REGIONS*256];
-  unsigned char         trans[MAX_REGIONS*256];
+  clut_union_t          colours[MAX_REGIONS * 256];
+  uint8_t               trans[MAX_REGIONS * 256];
   int                   color_gen;
+  uint32_t              clut_num;
+  uint8_t               clut_ids[256];
   struct {
     unsigned char         lut24[4], lut28[4], lut48[16];
   }                     lut[MAX_REGIONS];
@@ -269,6 +271,32 @@ typedef struct dvb_spu_decoder_s {
   char                  pes_pkt[65 * 1024];
 
 } dvb_spu_decoder_t;
+
+static void _clut_init (dvbsub_func_t *dvbsub) {
+  dvbsub->clut_num = 0;
+  memset (dvbsub->clut_ids, 255, sizeof (dvbsub->clut_ids));
+}
+
+static void _clut_deinit (dvbsub_func_t *dvbsub) {
+  (void)dvbsub;
+}
+
+static clut_union_t *_clut_find (dvbsub_func_t *dvbsub, uint32_t id, int new) {
+  uint32_t u;
+
+  id &= 255;
+  u = dvbsub->clut_ids[id];
+  if (u != 255)
+    return dvbsub->colours + u * 256;
+    
+  if (new && (dvbsub->clut_num < MAX_REGIONS)) {
+    dvbsub->clut_ids[id] = u = dvbsub->clut_num++;
+    return dvbsub->colours + u * 256;
+  }
+
+  /* nasty fallback - wrong colors are better than nothing. */
+  return dvbsub->colours + (id & (MAX_REGIONS - 1)) * 256;
+}
 
 static void reset_clut (dvbsub_func_t *dvbsub)
 {
@@ -584,68 +612,48 @@ static void decode_8bit_pixel_code_string (dvbsub_func_t *dvbsub, int r, int n)
   }
 }
 
-static void set_clut(dvbsub_func_t *dvbsub, int CLUT_id,int CLUT_entry_id,int Y_value, int Cr_value, int Cb_value, int T_value) {
-
-  if ((CLUT_id>=MAX_REGIONS) || (CLUT_entry_id>255)) {
-    return;
-  }
-
-  dvbsub->colours[(CLUT_id*256)+CLUT_entry_id].c.y   = Y_value;
-  dvbsub->colours[(CLUT_id*256)+CLUT_entry_id].c.cr  = Cr_value;
-  dvbsub->colours[(CLUT_id*256)+CLUT_entry_id].c.cb  = Cb_value;
-  dvbsub->colours[(CLUT_id*256)+CLUT_entry_id].c.foo = T_value;
-  dvbsub->color_gen = 0;
-}
-
 static void process_CLUT_definition_segment(dvbsub_func_t *dvbsub) {
-  int /*page_id,*/
-      segment_length,
-      CLUT_id/*,
-      CLUT_version_number*/;
+  const uint8_t *p, *e;
+  clut_union_t *q;
+  uint32_t /* page_id, CLUT_version_number, */ CLUT_id;
 
-  int CLUT_entry_id,
-      /*CLUT_flag_8_bit,*/
-      /*CLUT_flag_4_bit,*/
-      /*CLUT_flag_2_bit,*/
-      full_range_flag,
-      Y_value,
-      Cr_value,
-      Cb_value,
-      T_value;
+  p = dvbsub->buf + dvbsub->i;
+  /* page_id = (p[0] << 8) | p[1];*/
+  e = p + 4 + ((p[2] << 8) | p[3]);
+  dvbsub->i = e - dvbsub->buf;
+  p += 4;
 
-  int j;
-
-  /*page_id=(dvbsub->buf[dvbsub->i]<<8)|dvbsub->buf[dvbsub->i+1];*/ dvbsub->i+=2;
-  segment_length=(dvbsub->buf[dvbsub->i]<<8)|dvbsub->buf[dvbsub->i+1]; dvbsub->i+=2;
-  j=dvbsub->i+segment_length;
-
-  CLUT_id=dvbsub->buf[dvbsub->i++];
+  CLUT_id = p[0]; p++;
   lprintf ("process_CLUT_definition_segment: CLUT_id %d\n", CLUT_id);
-  /*CLUT_version_number=(dvbsub->buf[dvbsub->i]&0xf0)>>4;*/
-  dvbsub->i++;
+  /* CLUT_version_number = (p[0] & 0xf0) >> 4; */ p++;
+  q = _clut_find (dvbsub, CLUT_id, 1);
 
-  while (dvbsub->i < j) {
-    CLUT_entry_id=dvbsub->buf[dvbsub->i++];
+  while (p < e) {
+    clut_union_t un;
+    uint32_t CLUT_entry_id = p[0]; p++;
+    /* uint32_t CLUT_flag_2_bit = (p[0] >> 7) & 1; */
+    /* uint32_t CLUT_flag_4_bit = (p[0] >> 6) & 1; */
+    /* uint32_t CLUT_flag_8_bit = (p[0] >> 5) & 1; */
+    uint32_t full_range_flag = p[0] & 1;
+    p++;
 
-    /*CLUT_flag_2_bit=(dvbsub->buf[dvbsub->i]&0x80)>>7;*/
-    /*CLUT_flag_4_bit=(dvbsub->buf[dvbsub->i]&0x40)>>6;*/
-    /*CLUT_flag_8_bit=(dvbsub->buf[dvbsub->i]&0x20)>>5;*/
-    full_range_flag=dvbsub->buf[dvbsub->i]&1;
-    dvbsub->i++;
-
-    if (full_range_flag==1) {
-      Y_value=dvbsub->buf[dvbsub->i++];
-      Cr_value=dvbsub->buf[dvbsub->i++];
-      Cb_value=dvbsub->buf[dvbsub->i++];
-      T_value=dvbsub->buf[dvbsub->i++];
+    if (full_range_flag) {
+      un.c.y = p[0];
+      un.c.cr = p[1];
+      un.c.cb = p[2];
+      un.c.foo = p[3];
+      p += 4;
     } else {
-      Y_value = dvbsub->buf[dvbsub->i] & 0xfc;
-      Cr_value = (dvbsub->buf[dvbsub->i] << 6 | dvbsub->buf[dvbsub->i + 1] >> 2) & 0xf0;
-      Cb_value = (dvbsub->buf[dvbsub->i + 1] << 2) & 0xf0;
-      T_value = (dvbsub->buf[dvbsub->i + 1] & 3) * 0x55; /* expand only this one to full range! */
-      dvbsub->i+=2;
+      un.c.y = p[0] & 0xfc;
+      un.c.cr = ((p[0] << 6) | (p[1] >> 2)) & 0xf0;
+      un.c.cb = (p[1] << 2) & 0xf0;
+      un.c.foo = (p[1] & 3) * 0x55; /* expand only this one to full range! */
+      p += 2;
     }
-    set_clut(dvbsub, CLUT_id,CLUT_entry_id,Y_value,Cr_value,Cb_value,T_value);
+    if (un.u32 != q[CLUT_entry_id].u32) {
+      q[CLUT_entry_id].u32 = un.u32;
+      dvbsub->color_gen = 0;
+    }
   }
 }
 
@@ -798,8 +806,7 @@ static void process_region_composition_segment (dvbsub_func_t *dvbsub)
 
   /* Check if region size has changed and fill background. */
   update_region (&dvbsub->regions[region_id], region_id, region_width, region_height, region_fill_flag, region_4_bit_pixel_code);
-  if ( CLUT_id<MAX_REGIONS )
-    dvbsub->regions[region_id].CLUT_id = CLUT_id;
+  dvbsub->regions[region_id].CLUT_id = CLUT_id;
 
   sparse_array_unset (&dvbsub->object_pos, region_id << 16, 0xff0000);
 
@@ -1010,12 +1017,14 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
           }
         }
         /* All DVB subs I have seen so far use same color matrix as main video. */
-        _X_SET_CLUT_CM (&this->dvbsub.colours[reg->CLUT_id * 256], 4);
-        this->stream->osd_renderer->set_palette( reg->osd,
-                                                 &this->dvbsub.colours[reg->CLUT_id * 256].u32,
-                                                 &this->dvbsub.trans[reg->CLUT_id * 256]);
-        lprintf("draw region %d: %dx%d\n", r, img_width, reg->height);
-        this->stream->osd_renderer->draw_bitmap( reg->osd, img, 0, 0, img_width, reg->height, NULL );
+        {
+          clut_union_t *c = _clut_find (&this->dvbsub, reg->CLUT_id, 0);
+          _X_SET_CLUT_CM (&c->u32, 4);
+          this->stream->osd_renderer->set_palette (reg->osd, &c->u32,
+            this->dvbsub.trans + (c - this->dvbsub.colours));
+          lprintf("draw region %d: %dx%d\n", r, img_width, reg->height);
+          this->stream->osd_renderer->draw_bitmap (reg->osd, img, 0, 0, img_width, reg->height, NULL);
+        }
         free(tmp);
       }
     }
@@ -1200,26 +1209,18 @@ static void spudec_discontinuity (spu_decoder_t * this_gen)
   (void)this_gen;
 }
 
-static void spudec_dispose_stopped (dvb_spu_decoder_t * this)
-{
+static void spudec_dispose (spu_decoder_t * this_gen) {
+  dvb_spu_decoder_t *this = (dvb_spu_decoder_t *) this_gen;
   unsigned int i;
 
-  for ( i=0; i<MAX_REGIONS; i++ ) {
+  for (i = 0; i < MAX_REGIONS; i++) {
     _x_freep (&this->dvbsub.regions[i].img);
     if (this->dvbsub.regions[i].osd)
       this->stream->osd_renderer->free_object (this->dvbsub.regions[i].osd);
   }
-
   sparse_array_delete (&this->dvbsub.object_pos);
-
+  _clut_deinit (&this->dvbsub);
   free (this);
-}
-
-static void spudec_dispose (spu_decoder_t * this_gen)
-{
-  dvb_spu_decoder_t *this = (dvb_spu_decoder_t *) this_gen;
-
-  spudec_dispose_stopped(this);
 }
 
 static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen, xine_stream_t * stream)
@@ -1249,18 +1250,7 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
   this->dvbsub.color_gen = 0;
 #endif
 
-  {
-    xine_spu_opacity_t opacity;
-    const clut_t black = { 0, 0, 0, 0 };
-    int t;
-
-    _x_spu_get_opacity (this->stream->xine, &opacity);
-    t = _x_spu_calculate_opacity (&black, 0, &opacity);
-
-    for (i = 0; i < MAX_REGIONS * 256; i++)
-      this->dvbsub.colours[i].c.foo = t;
-  }
-
+  _clut_init (&this->dvbsub);
   sparse_array_new (&this->dvbsub.object_pos);
 
   for (i = 0; i < MAX_REGIONS; i++) {
@@ -1299,3 +1289,4 @@ const plugin_info_t xine_plugin_info[] EXPORTED = {
    &init_spu_decoder_plugin},
   {PLUGIN_NONE, 0, NULL, 0, NULL, NULL}
 };
+
