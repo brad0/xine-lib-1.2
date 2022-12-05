@@ -50,12 +50,17 @@
 /* sparse_array - handle large arrays efficiently when only a few entries are used */
 
 typedef struct {
-  uint32_t key, value;
+  const uint32_t key;
+  uint32_t value;
 } sparse_array_entry_t;
 
 typedef struct {
+  uint32_t key, value;
+} _sparse_array_entry_t;
+
+typedef struct {
   uint32_t sorted_entries, used_entries, max_entries;
-  sparse_array_entry_t *entries;
+  _sparse_array_entry_t *entries;
 } sparse_array_t;
 
 static void sparse_array_new (sparse_array_t *sa) {
@@ -65,6 +70,12 @@ static void sparse_array_new (sparse_array_t *sa) {
   sa->entries        = NULL;
 }
 
+static void sparse_array_clear (sparse_array_t *sa) {
+  sa->sorted_entries =
+  sa->used_entries   =
+  sa->max_entries    = 0;
+}
+
 static void sparse_array_delete (sparse_array_t *sa) {
   sa->sorted_entries =
   sa->used_entries   =
@@ -72,45 +83,41 @@ static void sparse_array_delete (sparse_array_t *sa) {
   _x_freep (&sa->entries);
 }
 
-static int _sparse_array_find (sparse_array_t *sa, uint32_t key, uint32_t *pos) {
-  uint32_t b = 0, m, e = sa->sorted_entries, l = e, k;
-  while (1) {
-    m = (b + e) >> 1;
-    if (m == l)
-      break;
-    l = m;
-    k = sa->entries[m].key;
-    if (k > key)
+static uint32_t _sparse_array_find (sparse_array_t *sa, uint32_t key) {
+  uint32_t b = 0, e = sa->sorted_entries;
+
+  while (b < e) {
+    uint32_t m = (b + e) >> 1;
+
+    if (key <= sa->entries[m].key)
       e = m;
-    else if (k < key)
-      b = m;
-    else {
-      *pos = m;
-      return 1;
-    }
+    else
+      b = m + 1;
   }
-  *pos = e;
-  return 0;
+  return b;
 }
 
 static void _sparse_array_sort (sparse_array_t *sa) {
   uint32_t left = sa->max_entries - sa->used_entries;
-  /* move unsorted part to end of buf */
   uint32_t i = left + sa->sorted_entries;
+
+  /* move unsorted part to end of buf */
   memmove (sa->entries + i, sa->entries + sa->sorted_entries,
-    (sa->used_entries - sa->sorted_entries) * sizeof (sparse_array_entry_t));
+    (sa->used_entries - sa->sorted_entries) * sizeof (_sparse_array_entry_t));
+
   /* iterate it */
   while (i < sa->max_entries) {
     uint32_t j, pos, startkey, stopkey, lastkey;
     startkey = sa->entries[i].key;
-    if (_sparse_array_find (sa, startkey, &pos)) {
+    pos = _sparse_array_find (sa, startkey);
+    if ((pos < sa->sorted_entries) && (sa->entries[pos].key == startkey)) {
       /* eliminate duplicate */
       sa->entries[pos].value = sa->entries[i].value;
       i++;
       continue;
     }
     /* find sorted range */
-    stopkey = pos < sa->sorted_entries ? sa->entries[pos].key : 0xffffffff;
+    stopkey = (pos < sa->sorted_entries) ? sa->entries[pos].key : 0xffffffff;
     lastkey = startkey;
     for (j = i + 1; j < sa->max_entries; j++) {
       uint32_t thiskey = sa->entries[j].key;
@@ -124,8 +131,8 @@ static void _sparse_array_sort (sparse_array_t *sa) {
     /* insert it */
     if (pos < sa->sorted_entries)
       memmove (sa->entries + pos + j, sa->entries + pos,
-        (sa->sorted_entries - pos) * sizeof (sparse_array_entry_t));
-    memcpy (sa->entries + pos, sa->entries + i, j * sizeof (sparse_array_entry_t));
+        (sa->sorted_entries - pos) * sizeof (_sparse_array_entry_t));
+    memcpy (sa->entries + pos, sa->entries + i, j * sizeof (_sparse_array_entry_t));
     sa->sorted_entries += j;
     i += j;
   }
@@ -137,7 +144,7 @@ static int sparse_array_set (sparse_array_t *sa, uint32_t key, uint32_t value) {
   /* give some room for later sorting too */
   if (!sa->entries || (sa->used_entries + 8 >= sa->max_entries)) {
     uint32_t n = sa->max_entries + 128;
-    sparse_array_entry_t *se = realloc (sa->entries, n * sizeof (sparse_array_entry_t));
+    _sparse_array_entry_t *se = realloc (sa->entries, n * sizeof (_sparse_array_entry_t));
     if (!se)
       return 0;
     sa->max_entries = n;
@@ -148,18 +155,16 @@ static int sparse_array_set (sparse_array_t *sa, uint32_t key, uint32_t value) {
   return 1;
 }
 
-static int sparse_array_get (sparse_array_t *sa, uint32_t key, uint32_t *value) {
+static sparse_array_entry_t *sparse_array_get (sparse_array_t *sa, uint32_t key) {
   uint32_t pos;
   if (sa->sorted_entries != sa->used_entries)
     _sparse_array_sort (sa);
-  if (!_sparse_array_find (sa, key, &pos))
-    return 0;
-  *value = sa->entries[pos].value;
-  return 1;
+  pos = _sparse_array_find (sa, key);
+  return (sparse_array_entry_t *)sa->entries + pos;
 }
 
 static void sparse_array_unset (sparse_array_t *sa, uint32_t key, uint32_t mask) {
-  sparse_array_entry_t *here = sa->entries, *p = NULL, *q = sa->entries;
+  _sparse_array_entry_t *here = sa->entries, *p = NULL, *q = sa->entries;
   uint32_t i, n = 0;
   if (sa->sorted_entries != sa->used_entries)
     _sparse_array_sort (sa);
@@ -169,7 +174,7 @@ static void sparse_array_unset (sparse_array_t *sa, uint32_t key, uint32_t mask)
       if (p) {
         n = here - p;
         if (n && (p != q))
-          memmove (q, p, n * sizeof (sparse_array_entry_t));
+          memmove (q, p, n * sizeof (_sparse_array_entry_t));
         p = NULL;
         q += n;
       }
@@ -182,7 +187,7 @@ static void sparse_array_unset (sparse_array_t *sa, uint32_t key, uint32_t mask)
   if (p) {
     n = here - p;
     if (n && (p != q))
-      memmove (q, p, n * sizeof (sparse_array_entry_t));
+      memmove (q, p, n * sizeof (_sparse_array_entry_t));
     q += n;
   }
   sa->sorted_entries =
@@ -248,7 +253,7 @@ typedef struct {
   uint32_t              clut_num;
   uint8_t               clut_ids[256];
   struct {
-    unsigned char         lut24[4], lut28[4], lut48[16];
+    unsigned char       lut24[4], lut28[4], lut48[16];
   }                     lut[MAX_REGIONS];
   sparse_array_t        object_pos;
 } dvbsub_func_t;
@@ -350,61 +355,55 @@ static void reset_clut (dvbsub_func_t *dvbsub)
       dvbsub->lut[r].lut48[i] = i | i << 4;
   }
 
+  _clut_init (dvbsub);
   dvbsub->color_gen = 0;
 }
 
-static void update_region (region_t *reg, int region_id, int region_width, int region_height, int fill, int fill_color)
-{
+static void update_region (region_t *reg, uint32_t region_id,
+  int32_t region_width, int32_t region_height, int32_t fill_color) {
   /* reject invalid sizes and set some limits ! */
-  if ( region_width<=0 || region_height<=0 || region_width>SPU_MAX_WIDTH || region_height>SPU_MAX_HEIGHT ) {
-    _x_freep( &reg->img );
-    lprintf("rejected region %d = %dx%d\n", region_id, region_width, region_height );
+  if (((uint32_t)(region_width - 1) >= SPU_MAX_WIDTH) ||
+    ((uint32_t)(region_height - 1) >= SPU_MAX_HEIGHT)) {
+    _x_freep (&reg->img);
+    lprintf ("region %d invalid size %d x %d.\n", (int)region_id, (int)region_width, (int)region_height);
     return;
   }
 
-  if ( reg->width*reg->height<region_width*region_height ) {
-    lprintf("update size of region %d = %dx%d\n", region_id, region_width, region_height);
-    _x_freep( &reg->img );
+  if (reg->width * reg->height < region_width * region_height) {
+    lprintf ("region %d enlarged to %d x %d.\n", (int)region_id, (int)region_width, (int)region_height);
+    _x_freep (&reg->img);
   }
 
-  if ( !reg->img ) {
-    if ( !(reg->img = calloc(1, region_width * region_height)) ) {
-      lprintf( "can't allocate mem for region %d\n", region_id );
+  if (!reg->img) {
+    reg->img = calloc (1, region_width * region_height);
+    if (!reg->img) {
+      lprintf ("region %d no memory.\n", (int)region_id);
       return;
     }
-    fill = 1;
+    reg->empty = 0;
+    reg->img[0] = ~fill_color;
   }
 
-  if ( fill ) {
-    memset( reg->img, fill_color, region_width*region_height );
+  if ((fill_color >= 0) && (!reg->empty || (reg->img[0] != fill_color))) {
+    memset (reg->img, fill_color, region_width * region_height);
     reg->empty = 1;
-    lprintf("FILL REGION %d\n", region_id);
+    lprintf ("region %d fill color %d.\n", region_id, fill_color);
   }
   reg->width = region_width;
   reg->height = region_height;
 }
 
+static void plot (dvbsub_func_t *dvbsub, int r, uint32_t run_length, uint8_t pixel) {
+  region_t *reg = dvbsub->regions + r;
+  uint32_t e = reg->width * reg->height;
+  uint32_t i = dvbsub->y * reg->width + dvbsub->x;
 
-static void do_plot (region_t *reg, int x, int y, unsigned char pixel)
-{
-  unsigned int i;
-
-  i = (y * reg->width) + x;
-  /* do some clipping */
-  if (i < (unsigned int)(reg->width * reg->height)) {
-    reg->img[i] = pixel;
-    reg->empty = 0;
-  }
-}
-
-static void plot (dvbsub_func_t *dvbsub, int r, unsigned int run_length, unsigned char pixel)
-{
-  int x2 = dvbsub->x + run_length;
-
-  while (dvbsub->x < x2) {
-    do_plot (&dvbsub->regions[r], dvbsub->x, dvbsub->y, pixel);
-    dvbsub->x++;
-  }
+  if (e > i + run_length)
+    e = i + run_length;
+  dvbsub->x += e - i;
+  while (i < e)
+    reg->img[i++] = pixel;
+  reg->empty = 0;
 }
 
 static const uint8_t *lookup_lut (const dvbsub_func_t *dvbsub, int r)
@@ -616,15 +615,15 @@ static void process_CLUT_definition_segment(dvbsub_func_t *dvbsub) {
   const uint8_t *p, *e;
   clut_union_t *q;
   uint32_t /* page_id, CLUT_version_number, */ CLUT_id;
+  int n = 0;
 
   p = dvbsub->buf + dvbsub->i;
-  /* page_id = (p[0] << 8) | p[1];*/
-  e = p + 4 + ((p[2] << 8) | p[3]);
+  /* page_id = _X_BE_16 (p); */
+  e = p + 4 + _X_BE_16 (p + 2);
   dvbsub->i = e - dvbsub->buf;
   p += 4;
 
   CLUT_id = p[0]; p++;
-  lprintf ("process_CLUT_definition_segment: CLUT_id %d\n", CLUT_id);
   /* CLUT_version_number = (p[0] & 0xf0) >> 4; */ p++;
   q = _clut_find (dvbsub, CLUT_id, 1);
 
@@ -644,108 +643,110 @@ static void process_CLUT_definition_segment(dvbsub_func_t *dvbsub) {
       un.c.foo = p[3];
       p += 4;
     } else {
-      un.c.y = p[0] & 0xfc;
-      un.c.cr = ((p[0] << 6) | (p[1] >> 2)) & 0xf0;
-      un.c.cb = (p[1] << 2) & 0xf0;
-      un.c.foo = (p[1] & 3) * 0x55; /* expand only this one to full range! */
+      /* expand the coarse values. make sure that y == 16 and cx == 128 stay as is. */
+      uint32_t v = _X_BE_16 (p);
+      un.c.y  =  ((v >> 8) & 0xfc) | (v >> 14);
+      un.c.cr = (((v >> 2) & 0xf0) | ((v >> 6) & 0x0f)) - 0x08;
+      un.c.cb = (((v << 2) & 0xf0) | ((v >> 2) & 0x0f)) - 0x08;
+      un.c.foo =  (v & 3) * 0x55;
       p += 2;
     }
     if (un.u32 != q[CLUT_entry_id].u32) {
       q[CLUT_entry_id].u32 = un.u32;
       dvbsub->color_gen = 0;
+      n++;
     }
   }
+
+  (void)n;
+  lprintf ("clut %d with %d new colors.\n", (int)CLUT_id, n);
 }
 
-static void process_pixel_data_sub_block (dvbsub_func_t *dvbsub, int r, unsigned int pos, int ofs, int n)
-{
-  int data_type;
-  int j;
-
-  j = dvbsub->i + n;
+static void process_pixel_data_sub_block (dvbsub_func_t *dvbsub, int r, unsigned int pos, int ofs, int n) {
+  const uint8_t *p = dvbsub->buf + dvbsub->i, *e = p + n;
 
   dvbsub->x = pos >> 16;
   dvbsub->y = (pos & 0xffff) + ofs;
-  while (dvbsub->i < j) {
-    data_type = dvbsub->buf[dvbsub->i++];
+
+  while (p < e) {
+    uint32_t data_type = *p++;
 
     switch (data_type) {
-    case 0:
-      dvbsub->i++;
-    case 0x10:
-      decode_2bit_pixel_code_string (dvbsub, r, n - 1);
-      break;
-    case 0x11:
-      decode_4bit_pixel_code_string (dvbsub, r, n - 1);
-      break;
-    case 0x12:
-      decode_8bit_pixel_code_string (dvbsub, r, n - 1);
-      break;
-    case 0x20: /* 2-to-4bit colour index map */
-      /* should this be implemented since we have an 8-bit overlay? */
-      dvbsub->lut[r].lut24[0] = dvbsub->buf[dvbsub->i    ] >> 4;
-      dvbsub->lut[r].lut24[1] = dvbsub->buf[dvbsub->i    ] & 0x0f;
-      dvbsub->lut[r].lut24[2] = dvbsub->buf[dvbsub->i + 1] >> 4;
-      dvbsub->lut[r].lut24[3] = dvbsub->buf[dvbsub->i + 1] & 0x0f;
-      dvbsub->i += 2;
-      break;
-    case 0x21: /* 2-to-8bit colour index map */
-      memcpy (dvbsub->lut[r].lut28, dvbsub->buf + dvbsub->i, 4);
-      dvbsub->i += 4;
-      break;
-    case 0x22:
-      memcpy (dvbsub->lut[r].lut48, dvbsub->buf + dvbsub->i, 16);
-      dvbsub->i += 16;
-      break;
-    case 0xf0:
-      dvbsub->x = pos >> 16;
-      dvbsub->y += 2;
-      break;
-    default:
-      lprintf ("unimplemented data_type %02x in pixel_data_sub_block\n", data_type);
+      case 0:
+        p++;
+        /* FIXME: break? */
+      case 0x10:
+        dvbsub->i = p - dvbsub->buf;
+        decode_2bit_pixel_code_string (dvbsub, r, n - 1);
+        p = dvbsub->buf + dvbsub->i;
+        break;
+      case 0x11:
+        dvbsub->i = p - dvbsub->buf;
+        decode_4bit_pixel_code_string (dvbsub, r, n - 1);
+        p = dvbsub->buf + dvbsub->i;
+        break;
+      case 0x12:
+        dvbsub->i = p - dvbsub->buf;
+        decode_8bit_pixel_code_string (dvbsub, r, n - 1);
+        p = dvbsub->buf + dvbsub->i;
+        break;
+      case 0x20: /* 2-to-4bit colour index map */
+        /* should this be implemented since we have an 8-bit overlay? */
+        dvbsub->lut[r].lut24[0] = p[0] >> 4;
+        dvbsub->lut[r].lut24[1] = p[0] & 0x0f;
+        dvbsub->lut[r].lut24[2] = p[1] >> 4;
+        dvbsub->lut[r].lut24[3] = p[1] & 0x0f;
+        p += 2;
+        break;
+      case 0x21: /* 2-to-8bit colour index map */
+        memcpy (dvbsub->lut[r].lut28, p, 4);
+        p += 4;
+        break;
+      case 0x22:
+        memcpy (dvbsub->lut[r].lut48, p, 16);
+        p += 16;
+        break;
+      case 0xf0:
+        dvbsub->x = pos >> 16;
+        dvbsub->y += 2;
+        break;
+      default:
+        lprintf ("unimplemented data_type 0x%02x in pixel_data_sub_block\n", data_type);
     }
   }
-
-  dvbsub->i = j;
+  dvbsub->i = e - dvbsub->buf;
 }
 
-static void process_page_composition_segment (dvbsub_func_t *dvbsub)
-{
-  int segment_length;
-  unsigned int region_id, region_x, region_y;
+static void process_page_composition_segment (dvbsub_func_t *dvbsub) {
+  int version;
+  unsigned int r;
+  const uint8_t *p = dvbsub->buf + dvbsub->i, *e;
 
-  dvbsub->page.page_id = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-  dvbsub->i += 2;
-  segment_length = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-  dvbsub->i += 2;
+  dvbsub->page.page_id = _X_BE_16 (p + 0);
+  e = p + 4 + _X_BE_16 (p + 2);
+  dvbsub->i = e - dvbsub->buf;
 
-  int j = dvbsub->i + segment_length;
+  dvbsub->page.page_time_out = p[4];
 
-  dvbsub->page.page_time_out = dvbsub->buf[dvbsub->i++];
-  if ( dvbsub->page.page_time_out>6 ) /* some timeout are insane, e.g. 65s ! */
-    dvbsub->page.page_time_out = 6;
-
-  int version = (dvbsub->buf[dvbsub->i] & 0xf0) >> 4;
-  if ( version == dvbsub->page.page_version_number )
+  version = p[5] >> 4;
+  if (version == dvbsub->page.page_version_number)
     return;
   dvbsub->page.page_version_number = version;
-  dvbsub->page.page_state = (dvbsub->buf[dvbsub->i] & 0x0c) >> 2;
-  dvbsub->i++;
+  dvbsub->page.page_state = (p[5] >> 2) & 3;
+  p += 6;
 
-  unsigned int r;
   for (r=0; r<dvbsub->max_regions; r++) { /* reset */
     dvbsub->page.regions[r].is_visible = 0;
   }
 
-  while (dvbsub->i < j) {
-    region_id = dvbsub->buf[dvbsub->i++];
-    dvbsub->i++;                /* reserved */
-    region_x = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-    dvbsub->i += 2;
-    region_y = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-    dvbsub->i += 2;
-    lprintf ("process_page_composition_segment: page_id %d, region_id %d, x %d, y %d\n",
-      dvbsub->page.page_id, region_id, region_x, region_y);
+  while (p < e) {
+    unsigned int region_id, region_x, region_y;
+    region_id = p[0];
+    /* p[1] reserved */
+    region_x = _X_BE_16 (p + 2);
+    region_y = _X_BE_16 (p + 4);
+    p += 6;
+    lprintf ("page %d region %d @ (%d, %d).\n", dvbsub->page.page_id, region_id, region_x, region_y);
     if (region_id >= MAX_REGIONS)
       continue;
     if (region_id >= dvbsub->max_regions)
@@ -758,40 +759,32 @@ static void process_page_composition_segment (dvbsub_func_t *dvbsub)
 }
 
 
-static void process_region_composition_segment (dvbsub_func_t *dvbsub)
-{
-  unsigned int segment_length,
-    region_id,
-    region_version_number,
-    region_fill_flag, region_width, region_height, region_level_of_compatibility, region_depth, CLUT_id,
-    /*region_8_bit_pixel_code,*/ region_4_bit_pixel_code /*, region_2_bit_pixel_code*/;
-  unsigned int object_id, object_type, /*object_provider_flag,*/ object_x, object_y /*, foreground_pixel_code, background_pixel_code*/;
-  int j;
+static void process_region_composition_segment (dvbsub_func_t *dvbsub) {
+  unsigned int region_id, region_version_number, region_fill_flag,
+    region_width, region_height, region_level_of_compatibility, region_depth, CLUT_id,
+    /* region_8_bit_pixel_code, */ region_4_bit_pixel_code /*, region_2_bit_pixel_code*/;
+  unsigned int object_id, object_type, /*object_provider_flag,*/
+    object_x, object_y /*, foreground_pixel_code, background_pixel_code */;
+  const uint8_t *p = dvbsub->buf + dvbsub->i, *e;
 
-  dvbsub->page.page_id = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-  dvbsub->i += 2;
-  segment_length = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-  dvbsub->i += 2;
-  j = dvbsub->i + segment_length;
+  dvbsub->page.page_id = _X_BE_16 (p + 0);
+  e = p + 4 + _X_BE_16 (p + 2);
+  dvbsub->i = e - dvbsub->buf;
 
-  region_id = dvbsub->buf[dvbsub->i++];
-  region_version_number = (dvbsub->buf[dvbsub->i] & 0xf0) >> 4;
-  region_fill_flag = (dvbsub->buf[dvbsub->i] & 0x08) >> 3;
-  dvbsub->i++;
-  region_width = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-  dvbsub->i += 2;
-  region_height = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-  dvbsub->i += 2;
-  region_level_of_compatibility = (dvbsub->buf[dvbsub->i] & 0xe0) >> 5;
-  region_depth = (dvbsub->buf[dvbsub->i] & 0x1c) >> 2;
-  dvbsub->compat_depth = region_level_of_compatibility << 3 | region_depth;
-  dvbsub->i++;
-  CLUT_id = dvbsub->buf[dvbsub->i++];
-  /*region_8_bit_pixel_code = dvbsub->buf[*/dvbsub->i++/*]*/;
-  region_4_bit_pixel_code = (dvbsub->buf[dvbsub->i] & 0xf0) >> 4;
-  /*region_2_bit_pixel_code = (dvbsub->buf[dvbsub->i] & 0x0c) >> 2;*/
-  dvbsub->i++;
-  lprintf ("process_region_composition_segment: region_id %d (%d x %d)\n", region_id, region_width, region_height);
+  region_id = p[4];
+  region_version_number = p[5] >> 4;
+  region_fill_flag = (p[5] >> 3) & 1;
+  region_width = _X_BE_16 (p + 6);
+  region_height = _X_BE_16 (p + 8);
+  region_level_of_compatibility = (p[10] >> 5) & 7;
+  region_depth = (p[10] >> 2) & 7;
+  dvbsub->compat_depth = (region_level_of_compatibility << 3) | region_depth;
+  CLUT_id = p[11];
+  /* region_8_bit_pixel_code = p[12]; */
+  region_4_bit_pixel_code = p[13] >> 4;
+  /*region_2_bit_pixel_code = (p[13] >> 2) & 3; */
+  p += 14;
+  lprintf ("page %d region %d compose %d x %d.\n", dvbsub->page.page_id, region_id, region_width, region_height);
 
   if(region_id>=MAX_REGIONS)
     return;
@@ -805,81 +798,69 @@ static void process_region_composition_segment (dvbsub_func_t *dvbsub)
   dvbsub->regions[region_id].version_number = region_version_number;
 
   /* Check if region size has changed and fill background. */
-  update_region (&dvbsub->regions[region_id], region_id, region_width, region_height, region_fill_flag, region_4_bit_pixel_code);
+  update_region (&dvbsub->regions[region_id], region_id, region_width, region_height,
+    region_fill_flag ? (int32_t)region_4_bit_pixel_code : -1);
   dvbsub->regions[region_id].CLUT_id = CLUT_id;
 
-  sparse_array_unset (&dvbsub->object_pos, region_id << 16, 0xff0000);
+  sparse_array_unset (&dvbsub->object_pos, region_id, 0xff);
 
-  while (dvbsub->i < j) {
-    object_id = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-    dvbsub->i += 2;
-    object_type = (dvbsub->buf[dvbsub->i] & 0xc0) >> 6;
-    /*object_provider_flag = (dvbsub->buf[dvbsub->i] & 0x30) >> 4;*/
-    object_x = ((dvbsub->buf[dvbsub->i] & 0x0f) << 8) | dvbsub->buf[dvbsub->i + 1];
-    dvbsub->i += 2;
-    object_y = ((dvbsub->buf[dvbsub->i] & 0x0f) << 8) | dvbsub->buf[dvbsub->i + 1];
-    dvbsub->i += 2;
+  while (p < e) {
+    object_id = _X_BE_16 (p);
+    object_type = p[2] >> 6;
+    /* object_provider_flag = (p[2] >> 4) & 3; */
+    object_x = _X_BE_16 (p + 2) & 0x0fff;
+    object_y = _X_BE_16 (p + 4) & 0x0fff;
+    p += 6;
 
-    sparse_array_set (&dvbsub->object_pos, (region_id << 16) | object_id, (object_x << 16) | object_y);
+    sparse_array_set (&dvbsub->object_pos, (object_id << 8) | region_id, (object_x << 16) | object_y);
 
     if ((object_type == 0x01) || (object_type == 0x02)) {
-      /*foreground_pixel_code = dvbsub->buf[*/dvbsub->i++/*]*/;
-      /*background_pixel_code = dvbsub->buf[*/dvbsub->i++/*]*/;
+      /* foreground_pixel_code = p[0]; */
+      /* background_pixel_code = p[1]; */
+      p += 2;
     }
   }
 
 }
 
-static void process_object_data_segment (dvbsub_func_t *dvbsub)
-{
-  unsigned int /*segment_length,*/ object_id/*, object_version_number*/, object_coding_method/*, non_modifying_colour_flag*/;
-
+static void process_object_data_segment (dvbsub_func_t *dvbsub) {
+  unsigned int /* segment_length, */ object_id, /* object_version_number, */
+    object_coding_method /*, non_modifying_colour_flag */;
   int top_field_data_block_length, bottom_field_data_block_length;
+  sparse_array_entry_t *start, *stop;
+  const uint8_t *p = dvbsub->buf + dvbsub->i, *e;
 
-  int old_i;
-  unsigned int r;
+  dvbsub->page.page_id = _X_BE_16 (p);
+  e = p + 4 + _X_BE_16 (p + 2);
+  dvbsub->curr_obj = object_id = _X_BE_16 (p + 4);
+  /* object_version_number = p[6] >> 4; */
+  object_coding_method = (p[6] >> 2) & 3;
+  /* non_modifying_colour_flag = (p[6] >> 1) & 1; */
+  p += 7;
 
-  dvbsub->page.page_id = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-  dvbsub->i += 2;
-  /*segment_length = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];*/
-  dvbsub->i += 2;
+  start = sparse_array_get (&dvbsub->object_pos, object_id << 8);
+  stop  = sparse_array_get (&dvbsub->object_pos, (object_id << 8) | dvbsub->max_regions);
 
-  object_id = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-  dvbsub->i += 2;
-  dvbsub->curr_obj = object_id;
-  /*object_version_number = (dvbsub->buf[dvbsub->i] & 0xf0) >> 4;*/
-  object_coding_method = (dvbsub->buf[dvbsub->i] & 0x0c) >> 2;
-  /*non_modifying_colour_flag = (dvbsub->buf[dvbsub->i] & 0x02) >> 1;*/
-  dvbsub->i++;
-
-  old_i = dvbsub->i;
-  for (r = 0; r < dvbsub->max_regions; r++) {
-
+  for (; start < stop; start++) {
+    uint32_t r = start->key & 255;
+    uint32_t pos = start->value;
     /* If this object is in this region... */
     if (dvbsub->regions[r].img) {
-      uint32_t pos;
-      if (sparse_array_get (&dvbsub->object_pos, (r << 16) | object_id, &pos)) {
-        dvbsub->i = old_i;
-        if (object_coding_method == 0) {
-          top_field_data_block_length = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-          dvbsub->i += 2;
-          bottom_field_data_block_length = (dvbsub->buf[dvbsub->i] << 8) | dvbsub->buf[dvbsub->i + 1];
-          dvbsub->i += 2;
-
-          process_pixel_data_sub_block (dvbsub, r, pos, 0, top_field_data_block_length);
-
-          if (bottom_field_data_block_length == 0)
-          {
-            /* handle bottom field == top field */
-            bottom_field_data_block_length = top_field_data_block_length;
-            dvbsub->i =  old_i + 4;
-          }
-
-          process_pixel_data_sub_block (dvbsub, r, pos, 1, bottom_field_data_block_length);
+      if (object_coding_method == 0) {
+        top_field_data_block_length = _X_BE_16 (p);
+        bottom_field_data_block_length = _X_BE_16 (p + 2);
+        dvbsub->i = p + 4 - dvbsub->buf;
+        process_pixel_data_sub_block (dvbsub, r, pos, 0, top_field_data_block_length);
+        if (bottom_field_data_block_length == 0) {
+          /* handle bottom field == top field */
+          bottom_field_data_block_length = top_field_data_block_length;
+          dvbsub->i = p + 4 - dvbsub->buf;
         }
+        process_pixel_data_sub_block (dvbsub, r, pos, 1, bottom_field_data_block_length);
       }
     }
   }
+  dvbsub->i = e - dvbsub->buf;
 }
 
 static void process_display_definition_segment(dvbsub_func_t *dvbsub)
@@ -970,10 +951,9 @@ static void recalculate_trans (dvb_spu_decoder_t *this) {
 static void draw_subtitles (dvb_spu_decoder_t * this)
 {
   unsigned int r;
-  int display=0;
+  int display = 0, page_time_out;
   int64_t dum;
-  int dest_width=0, dest_height;
-  int max_x = 0, max_y = 0;
+  int dest_width = 0, dest_height, max_x = 0, max_y = 0;
 
   this->stream->video_out->status(this->stream->video_out, NULL, &dest_width, &dest_height, &dum);
   if ( !dest_width || !dest_height )
@@ -1008,7 +988,7 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
         /* clear osd */
         this->stream->osd_renderer->clear( reg->osd );
         if (reg->width > dest_width && !(this->stream->video_out->get_capabilities(this->stream->video_out) & VO_CAP_CUSTOM_EXTENT_OVERLAY)) {
-          lprintf("downscaling region, width %d->%d\n", reg->width, dest_width);
+          lprintf ("region %d downscaling width %d -> %d.\n", r, reg->width, dest_width);
           tmp = malloc(dest_width*576);
           if (tmp) {
             downscale_region_image(reg, tmp, dest_width);
@@ -1016,13 +996,22 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
             img_width = dest_width;
           }
         }
-        /* All DVB subs I have seen so far use same color matrix as main video. */
         {
           clut_union_t *c = _clut_find (&this->dvbsub, reg->CLUT_id, 0);
-          _X_SET_CLUT_CM (&c->u32, 4);
+#undef _SPUDVB_CM
+#ifdef _SPUDVB_CM
+          clut_union_t save[4];
+          memcpy (save, c, sizeof (save));
+          _X_SET_CLUT_CM (&c->u32, (known_cm << 1) | known_fullrange);
+#else
+          /* All DVB subs I have seen so far use same color matrix as main video. */
+#endif
           this->stream->osd_renderer->set_palette (reg->osd, &c->u32,
             this->dvbsub.trans + (c - this->dvbsub.colours));
-          lprintf("draw region %d: %dx%d\n", r, img_width, reg->height);
+#ifdef _SPUDVB_CM
+          memcpy (c, save, sizeof (save));
+#endif
+          lprintf ("region %d draw %d x %d.\n", r, img_width, reg->height);
           this->stream->osd_renderer->draw_bitmap (reg->osd, img, 0, 0, img_width, reg->height, NULL);
         }
         free(tmp);
@@ -1030,40 +1019,41 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
     }
   }
 
-  lprintf("this->vpts=%"PRId64"\n",this->vpts);
+  page_time_out = this->dvbsub.page.page_time_out;
+  lprintf ("vpts %" PRId64 ", page_time_out %d.\n", this->vpts, page_time_out);
+  /* NOTE: i have seen only the value 65 here so far. either we got the wrong field there,
+   * or this means 6.5 seconds? */
+  if (page_time_out < 10)
+    page_time_out *= 10;
   for (r = 0; r < this->dvbsub.max_regions; r++) {
     region_t *reg = &this->dvbsub.regions[r];
-    lprintf("region=%d, visible=%d, osd=%d, empty=%d\n",
-            r, this->dvbsub.page.regions[r].is_visible, reg->osd ? 1 : 0, reg->empty );
+    lprintf ("region %d%s%s%s%s.\n", r,
+      reg->osd ? " [osd]" : "", this->dvbsub.page.regions[r].is_visible ? " [visible]" : "",
+      reg->empty ? " [empty]" : "",
+      (this->dvbsub.page.regions[r].is_visible && reg->osd && !reg->empty) ? " [show]" : " [hide]");
     if (this->dvbsub.page.regions[r].is_visible && reg->osd && !reg->empty ) {
       if (max_x <= this->dvbsub.dds.width && max_y <= this->dvbsub.dds.height)
         this->stream->osd_renderer->set_extent(reg->osd, this->dvbsub.dds.width, this->dvbsub.dds.height);
       this->stream->osd_renderer->set_position( reg->osd, this->dvbsub.page.regions[r].x, this->dvbsub.page.regions[r].y );
       this->stream->osd_renderer->show (reg->osd, this->vpts);
-      this->stream->osd_renderer->hide (reg->osd, this->vpts + this->dvbsub.page.page_time_out * 90000);
-      lprintf("show region = %d\n",r);
-    }
-    else {
-      if (reg->osd) {
-        this->stream->osd_renderer->hide( reg->osd, this->vpts );
-        lprintf("hide region = %d\n",r);
-      }
+      this->stream->osd_renderer->hide (reg->osd, this->vpts + page_time_out * 9000);
+    } else {
+      if (reg->osd)
+        this->stream->osd_renderer->hide (reg->osd, this->vpts);
     }
   }
-  lprintf("page_time_out %d\n",this->dvbsub.page.page_time_out);
 }
 
 /*
  *
  */
 
-static void spudec_decode_data (spu_decoder_t * this_gen, buf_element_t * buf)
-{
+static void spudec_decode_data (spu_decoder_t * this_gen, buf_element_t * buf) {
   dvb_spu_decoder_t *this = (dvb_spu_decoder_t *) this_gen;
   /*int data_identifier, subtitle_stream_id;*/
-  int segment_length, segment_type;
+  int new_i;
 
-  if((buf->type & 0xffff0000)!=BUF_SPU_DVB)
+  if ((buf->type & 0xffff0000) != BUF_SPU_DVB)
     return;
 
   if (buf->decoder_flags & BUF_FLAG_SPECIAL) {
@@ -1071,14 +1061,15 @@ static void spudec_decode_data (spu_decoder_t * this_gen, buf_element_t * buf)
       if (buf->decoder_info[2] == 0) {
         /* Hide the osd - note that if the timeout thread times out, it'll rehide, which is harmless */
         _hide_overlays(this);
-      }
-      else {
-        if (buf->decoder_info[2] < sizeof(this->spu_descriptor)) {
-          xprintf (this->stream->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": too small spu_descriptor, ignoring\n");
+      } else {
+        if (buf->decoder_info[2] < sizeof (this->spu_descriptor)) {
+          xprintf (this->stream->xine, XINE_VERBOSITY_LOG,
+            LOG_MODULE ": too small spu_descriptor, ignoring.\n");
         } else {
-          if (buf->decoder_info[2] > sizeof(this->spu_descriptor))
-            xprintf (this->stream->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": too large spu_descriptor\n");
-          memcpy (&this->spu_descriptor, buf->decoder_info_ptr[2], sizeof(this->spu_descriptor));
+          memcpy (&this->spu_descriptor, buf->decoder_info_ptr[2], sizeof (this->spu_descriptor));
+          xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
+            LOG_MODULE ": listening to page %d (%s).\n",
+            (int)this->spu_descriptor.comp_page_id, this->spu_descriptor.lang);
         }
       }
     }
@@ -1133,58 +1124,56 @@ static void spudec_decode_data (spu_decoder_t * this_gen, buf_element_t * buf)
 
   /* process the pes section */
   this->dvbsub.buf = this->pes_pkt;
-  this->dvbsub.i = 2;
   /* data_identifier = this->dvbsub->buf[0] */
   /* subtitle_stream_id = this->dvbsub->buf[1] */
 
-  while (this->dvbsub.i <= (int)this->pes_pkt_size) {
-    const uint8_t *buf = this->dvbsub.buf;
-    int new_i;
+  for (this->dvbsub.i = 2; this->dvbsub.i <= (int)this->pes_pkt_size; this->dvbsub.i = new_i) {
+    const uint8_t *buf = this->dvbsub.buf + this->dvbsub.i;
     /* SUBTITLING SEGMENT */
-    this->dvbsub.i++;
-    segment_type = buf[this->dvbsub.i++];
-
-    this->dvbsub.page.page_id = (buf[this->dvbsub.i] << 8) | buf[this->dvbsub.i + 1];
-    segment_length = (buf[this->dvbsub.i + 2] << 8) | buf[this->dvbsub.i + 3];
-    new_i = this->dvbsub.i + segment_length + 4;
+    this->dvbsub.i += 2;
+    this->dvbsub.page.page_id = _X_BE_16 (buf + 2);
+    new_i = this->dvbsub.i + 4 + _X_BE_16 (buf + 4);
 
     /* only process complete segments */
     if (new_i > (this->pes_pkt_wrptr - this->pes_pkt))
       break;
     /* verify we've the right segment */
-    if (this->dvbsub.page.page_id == this->spu_descriptor.comp_page_id) {
-      /* SEGMENT_DATA_FIELD */
-      switch (segment_type & 0xff) {
-        case 0x10:
-          process_page_composition_segment (&this->dvbsub);
-          break;
-        case 0x11:
-          process_region_composition_segment (&this->dvbsub);
-          break;
-        case 0x12:
-          process_CLUT_definition_segment (&this->dvbsub);
-          break;
-        case 0x13:
-          process_object_data_segment (&this->dvbsub);
-          break;
-        case 0x14:
-          process_display_definition_segment (&this->dvbsub);
-          break;
-        case 0x80:
-          /* Page is now completely rendered */
-          recalculate_trans (this);
-          draw_subtitles (this);
-          break;
-        case 0xFF:
-          /* stuffing */
-          break;
-        default:
-          xprintf (this->stream->xine, XINE_VERBOSITY_LOG,
-            "spudvb: unknown segment type %d\n", segment_type & 0xff);
-          break;
-      }
+    if (this->dvbsub.page.page_id != this->spu_descriptor.comp_page_id) {
+      if (this->spu_descriptor.comp_page_id || this->spu_descriptor.lang[0])
+        continue;
+      xprintf (this->stream->xine, XINE_VERBOSITY_LOG,
+        LOG_MODULE ": warning: got page %d packet without initial descriptor.\n", (int)this->dvbsub.page.page_id);
+      this->spu_descriptor.comp_page_id = this->dvbsub.page.page_id;
     }
-    this->dvbsub.i = new_i;
+    /* SEGMENT_DATA_FIELD */
+    switch (buf[1]) {
+      case 0x10:
+        process_page_composition_segment (&this->dvbsub);
+        break;
+      case 0x11:
+        process_region_composition_segment (&this->dvbsub);
+        break;
+      case 0x12:
+        process_CLUT_definition_segment (&this->dvbsub);
+        break;
+      case 0x13:
+        process_object_data_segment (&this->dvbsub);
+        break;
+      case 0x14:
+        process_display_definition_segment (&this->dvbsub);
+        break;
+      case 0x80:
+        /* Page is now completely rendered */
+        recalculate_trans (this);
+        draw_subtitles (this);
+        break;
+      case 0xFF:
+        /* stuffing */
+        break;
+      default:
+        xprintf (this->stream->xine, XINE_VERBOSITY_LOG,
+          LOG_MODULE ": unknown segment type %d\n", (int)buf[1]);
+    }
   }
 }
 
@@ -1193,14 +1182,19 @@ static void spudec_reset (spu_decoder_t * this_gen)
   dvb_spu_decoder_t *this = (dvb_spu_decoder_t *) this_gen;
   unsigned int i;
 
+  xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
+    LOG_MODULE ": reset.\n");
+
   /* Hide the osd - if the timeout thread times out, it'll rehide harmlessly */
   _hide_overlays(this);
 
-  for ( i=0; i<MAX_REGIONS; i++ ) {
+  for (i = 0; i < MAX_REGIONS; i++)
     this->dvbsub.regions[i].version_number = 0xff;
-  }
   this->dvbsub.page.page_version_number = 0xff;
   reset_clut (&this->dvbsub);
+  sparse_array_clear (&this->dvbsub.object_pos);
+
+  this->pes_pkt_wrptr = this->pes_pkt;
 }
 
 static void spudec_discontinuity (spu_decoder_t * this_gen)
@@ -1250,7 +1244,6 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
   this->dvbsub.color_gen = 0;
 #endif
 
-  _clut_init (&this->dvbsub);
   sparse_array_new (&this->dvbsub.object_pos);
 
   for (i = 0; i < MAX_REGIONS; i++) {
@@ -1289,4 +1282,3 @@ const plugin_info_t xine_plugin_info[] EXPORTED = {
    &init_spu_decoder_plugin},
   {PLUGIN_NONE, 0, NULL, 0, NULL, NULL}
 };
-
