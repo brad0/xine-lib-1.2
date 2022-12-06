@@ -29,6 +29,96 @@
 #include "config.h"
 #endif
 
+#ifdef GEN_DEFAULT_CLUT
+
+#include <stdint.h>
+#include <stdio.h>
+#include "../../include/xine/xineutils.h"
+
+#define YUVA(i,r,g,b,a) \
+  default_clut[i][0] = COMPUTE_Y (r, g, b); \
+  default_clut[i][1] = COMPUTE_U (r, g, b); \
+  default_clut[i][2] = COMPUTE_V (r, g, b); \
+  default_clut[i][3] = a ^ 255;
+
+#define GETBIT(s, v1, v2, tr) \
+  r = s + ((i & 1) ? v1 : 0) + ((i & 0x10) ? v2 : 0); \
+  g = s + ((i & 2) ? v1 : 0) + ((i & 0x20) ? v2 : 0); \
+  b = s + ((i & 4) ? v1 : 0) + ((i & 0x40) ? v2 : 0); \
+  a = tr
+
+int main (int argn, char **argv) {
+  int y_r_table[256];
+  int y_g_table[256];
+  int y_b_table[256];
+  int uv_br_table[256];
+  int u_r_table[256];
+  int u_g_table[256];
+  int v_b_table[256];
+  int v_g_table[256];
+  uint8_t default_clut[256][4];
+  int i;
+
+  /* ITU-R 601 */
+#define KB 0.114
+#define KR 0.299
+
+#define YR (219.0/255.0)*KR*SCALEFACTOR
+#define YG (219.0/255.0)*(1.0-KB-KR)*SCALEFACTOR
+#define YB (219.0/255.0)*KB*SCALEFACTOR
+
+#define UR (112.0/255.0)*(KR/(KB-1.0))*SCALEFACTOR
+#define UG (112.0/255.0)*((1.0-KB-KR)/(KB-1.0))*SCALEFACTOR
+#define UB (112.0/255.0)*SCALEFACTOR
+
+#define VR (112.0/255.0)*SCALEFACTOR
+#define VG (112.0/255.0)*((1.0-KB-KR)/(KR-1.0))*SCALEFACTOR
+#define VB (112.0/255.0)*(KB/(KR-1.0))*SCALEFACTOR
+
+  /* initialize the RGB -> YUV tables */
+  for (i = 0; i < 256; i++) {
+
+    /* fast and correctly rounded */
+    y_r_table[i] = YR * i;
+    y_g_table[i] = YG * i + 16 * SCALEFACTOR + SCALEFACTOR / 2;
+    y_b_table[i] = YB * i;
+
+    uv_br_table[i] = UB * i + CENTERSAMPLE * SCALEFACTOR + SCALEFACTOR / 2;
+    u_r_table[i] = UR * i;
+    u_g_table[i] = UG * i;
+    v_g_table[i] = VG * i;
+    v_b_table[i] = VB * i;
+  }
+
+  YUVA (0, 0, 0, 0, 0);
+  for (i = 1; i < 8; i++) {
+    uint8_t r, g, b, a;
+    GETBIT (0, 255, 0, 63);
+    YUVA (i, r, g, b, a);
+  }
+  for (; i < 256; i++) {
+    uint8_t r, g, b, a;
+    switch (i & 0x88) {
+      case 0x00: GETBIT(  0, 85, 170, 255); break;
+      case 0x08: GETBIT(  0, 85, 170, 127); break;
+      case 0x80: GETBIT(127, 43,  85, 255); break;
+      default  : GETBIT(  0, 43,  85, 255); break;
+    }
+    YUVA (i, r, g, b, a);
+  }
+  printf ("  static const clut_union_t default_clut[256] = {\n");
+  for (i = 0; i < 256; i++)
+    printf ("    [%3d] = {.c = {%3u, %3u, %3u, %3u}},\n", i,
+        (unsigned int)default_clut[i][0],
+        (unsigned int)default_clut[i][1],
+        (unsigned int)default_clut[i][2],
+        (unsigned int)default_clut[i][3]);
+  printf ("  };\n");
+  return 0;
+}
+
+#else /* !GEN_DEFAULT_CLUT */
+
 #include <time.h>
 #include <pthread.h>
 #include <errno.h>
@@ -197,20 +287,16 @@ static void sparse_array_unset (sparse_array_t *sa, uint32_t key, uint32_t mask)
 /* ! sparse_array */
 
 typedef struct {
-  uint16_t              x, y;
-  unsigned char         is_visible;
-} visible_region_t;
-
-typedef struct {
-  uint8_t               page_time_out;
-  uint8_t               page_version_number;
-  uint8_t               page_state;
-  uint16_t              page_id;
-  visible_region_t      regions[MAX_REGIONS];
+  uint16_t              id;
+  uint8_t               time_out;
+  uint8_t               version:6, state:2;
+  struct {
+    uint32_t            x:16, y:15, is_visible:1;
+  }                     regions[MAX_REGIONS];
 } page_t;
 
 typedef struct {
-  uint8_t               version_number;
+  uint8_t               version;
   uint8_t               empty;
   uint8_t               depth;
   uint8_t               CLUT_id;
@@ -249,11 +335,11 @@ typedef struct {
   region_t              regions[MAX_REGIONS];
   clut_union_t          colours[MAX_REGIONS * 256];
   uint8_t               trans[MAX_REGIONS * 256];
-  int                   color_gen;
+  int                   clut_gen[MAX_REGIONS + 1];
   uint32_t              clut_num;
   uint8_t               clut_ids[256];
-  struct {
-    unsigned char       lut24[4], lut28[4], lut48[16];
+  struct _lut_group_s {
+    uint8_t             lut24[4], lut28[4], lut48[16];
   }                     lut[MAX_REGIONS];
   sparse_array_t        object_pos;
 } dvbsub_func_t;
@@ -303,60 +389,289 @@ static clut_union_t *_clut_find (dvbsub_func_t *dvbsub, uint32_t id, int new) {
   return dvbsub->colours + (id & (MAX_REGIONS - 1)) * 256;
 }
 
-static void reset_clut (dvbsub_func_t *dvbsub)
-{
-  // XXX This function is called only from spudec_reset().
-  // - would it be enough to just zero out these entries as when opening the decoder ... ?
-  unsigned int i, r;
-  unsigned char default_trans[256];
-  clut_t default_clut[256];
-
-#define YUVA(r, g, b, a) (clut_t) { COMPUTE_V(r, g, b), COMPUTE_U(r, g, b), COMPUTE_V(r, g, b), a }
-#define GETBIT(s, v1, v2, tr) \
-    r = s + ((i & 1) ? v1 : 0) + ((i & 0x10) ? v2 : 0); \
-    g = s + ((i & 2) ? v1 : 0) + ((i & 0x20) ? v2 : 0); \
-    b = s + ((i & 4) ? v1 : 0) + ((i & 0x40) ? v2 : 0); \
-    a = tr
-
-  default_clut[0] = YUVA(0, 0, 0, 0);
-  for (i = 1; i < 256; i++) {
-    uint8_t r, g, b, a;
-    if (i < 8) {
-      GETBIT(0, 255, 0, 63);
-    } else switch (i & 0x88) {
-      case 0x00: GETBIT(  0, 85, 170, 255); break;
-      case 0x08: GETBIT(  0, 85, 170, 127); break;
-      case 0x80: GETBIT(127, 43,  85, 255); break;
-      default  : GETBIT(  0, 43,  85, 255); break;
-      }
-    default_trans[i] = a;
-    default_clut[i] = YUVA(r, g, b, a);
-  }
+static void _clut_reset (dvbsub_func_t *dvbsub) {
+  /** look at the output of
+   *  $ gcc -DGEN_DEFAULT_CLUT -o ~/bin/default_clut spudvb_decoder.c
+   *  $ default_clut
+   *  $ rm ~/bin/default_clut
+   */
+  static const clut_union_t default_clut[256] = {
+    [  0] = {.c = { 16, 128, 128, 255}},
+    [  1] = {.c = { 81,  90, 240, 192}},
+    [  2] = {.c = {145,  54,  34, 192}},
+    [  3] = {.c = {210,  16, 146, 192}},
+    [  4] = {.c = { 41, 240, 110, 192}},
+    [  5] = {.c = {106, 202, 222, 192}},
+    [  6] = {.c = {170, 166,  16, 192}},
+    [  7] = {.c = {235, 128, 128, 192}},
+    [  8] = {.c = { 16, 128, 128, 128}},
+    [  9] = {.c = { 38, 115, 165, 128}},
+    [ 10] = {.c = { 59, 103,  97, 128}},
+    [ 11] = {.c = { 81,  91, 134, 128}},
+    [ 12] = {.c = { 24, 165, 122, 128}},
+    [ 13] = {.c = { 46, 153, 159, 128}},
+    [ 14] = {.c = { 67, 141,  91, 128}},
+    [ 15] = {.c = { 89, 128, 128, 128}},
+    [ 16] = {.c = { 60, 103, 203,   0}},
+    [ 17] = {.c = { 81,  90, 240,   0}},
+    [ 18] = {.c = {103,  78, 171,   0}},
+    [ 19] = {.c = {124,  65, 209,   0}},
+    [ 20] = {.c = { 68, 140, 197,   0}},
+    [ 21] = {.c = { 90, 128, 234,   0}},
+    [ 22] = {.c = {111, 115, 165,   0}},
+    [ 23] = {.c = {133, 103, 203,   0}},
+    [ 24] = {.c = { 60, 103, 203, 128}},
+    [ 25] = {.c = { 81,  90, 240, 128}},
+    [ 26] = {.c = {103,  78, 171, 128}},
+    [ 27] = {.c = {124,  65, 209, 128}},
+    [ 28] = {.c = { 68, 140, 197, 128}},
+    [ 29] = {.c = { 90, 128, 234, 128}},
+    [ 30] = {.c = {111, 115, 165, 128}},
+    [ 31] = {.c = {133, 103, 203, 128}},
+    [ 32] = {.c = {102,  79,  65,   0}},
+    [ 33] = {.c = {124,  66, 103,   0}},
+    [ 34] = {.c = {145,  54,  34,   0}},
+    [ 35] = {.c = {166,  41,  72,   0}},
+    [ 36] = {.c = {110, 116,  59,   0}},
+    [ 37] = {.c = {132, 103,  97,   0}},
+    [ 38] = {.c = {153,  91,  28,   0}},
+    [ 39] = {.c = {175,  79,  65,   0}},
+    [ 40] = {.c = {102,  79,  65, 128}},
+    [ 41] = {.c = {124,  66, 103, 128}},
+    [ 42] = {.c = {145,  54,  34, 128}},
+    [ 43] = {.c = {166,  41,  72, 128}},
+    [ 44] = {.c = {110, 116,  59, 128}},
+    [ 45] = {.c = {132, 103,  97, 128}},
+    [ 46] = {.c = {153,  91,  28, 128}},
+    [ 47] = {.c = {175,  79,  65, 128}},
+    [ 48] = {.c = {145,  53, 140,   0}},
+    [ 49] = {.c = {167,  41, 177,   0}},
+    [ 50] = {.c = {188,  29, 109,   0}},
+    [ 51] = {.c = {210,  16, 146,   0}},
+    [ 52] = {.c = {154,  91, 134,   0}},
+    [ 53] = {.c = {176,  78, 171,   0}},
+    [ 54] = {.c = {197,  66, 103,   0}},
+    [ 55] = {.c = {218,  53, 140,   0}},
+    [ 56] = {.c = {145,  53, 140, 128}},
+    [ 57] = {.c = {167,  41, 177, 128}},
+    [ 58] = {.c = {188,  29, 109, 128}},
+    [ 59] = {.c = {210,  16, 146, 128}},
+    [ 60] = {.c = {154,  91, 134, 128}},
+    [ 61] = {.c = {176,  78, 171, 128}},
+    [ 62] = {.c = {197,  66, 103, 128}},
+    [ 63] = {.c = {218,  53, 140, 128}},
+    [ 64] = {.c = { 33, 203, 116,   0}},
+    [ 65] = {.c = { 54, 190, 153,   0}},
+    [ 66] = {.c = { 75, 178,  85,   0}},
+    [ 67] = {.c = { 97, 165, 122,   0}},
+    [ 68] = {.c = { 41, 240, 110,   0}},
+    [ 69] = {.c = { 63, 227, 147,   0}},
+    [ 70] = {.c = { 84, 215,  79,   0}},
+    [ 71] = {.c = {106, 203, 116,   0}},
+    [ 72] = {.c = { 33, 203, 116, 128}},
+    [ 73] = {.c = { 54, 190, 153, 128}},
+    [ 74] = {.c = { 75, 178,  85, 128}},
+    [ 75] = {.c = { 97, 165, 122, 128}},
+    [ 76] = {.c = { 41, 240, 110, 128}},
+    [ 77] = {.c = { 63, 227, 147, 128}},
+    [ 78] = {.c = { 84, 215,  79, 128}},
+    [ 79] = {.c = {106, 203, 116, 128}},
+    [ 80] = {.c = { 76, 177, 191,   0}},
+    [ 81] = {.c = { 98, 165, 228,   0}},
+    [ 82] = {.c = {119, 153, 159,   0}},
+    [ 83] = {.c = {141, 140, 197,   0}},
+    [ 84] = {.c = { 85, 215, 184,   0}},
+    [ 85] = {.c = {106, 202, 222,   0}},
+    [ 86] = {.c = {127, 190, 153,   0}},
+    [ 87] = {.c = {149, 177, 191,   0}},
+    [ 88] = {.c = { 76, 177, 191, 128}},
+    [ 89] = {.c = { 98, 165, 228, 128}},
+    [ 90] = {.c = {119, 153, 159, 128}},
+    [ 91] = {.c = {141, 140, 197, 128}},
+    [ 92] = {.c = { 85, 215, 184, 128}},
+    [ 93] = {.c = {106, 202, 222, 128}},
+    [ 94] = {.c = {127, 190, 153, 128}},
+    [ 95] = {.c = {149, 177, 191, 128}},
+    [ 96] = {.c = {118, 153,  53,   0}},
+    [ 97] = {.c = {140, 141,  91,   0}},
+    [ 98] = {.c = {161, 128,  22,   0}},
+    [ 99] = {.c = {183, 116,  59,   0}},
+    [100] = {.c = {127, 191,  47,   0}},
+    [101] = {.c = {148, 178,  85,   0}},
+    [102] = {.c = {170, 166,  16,   0}},
+    [103] = {.c = {191, 153,  53,   0}},
+    [104] = {.c = {118, 153,  53, 128}},
+    [105] = {.c = {140, 141,  91, 128}},
+    [106] = {.c = {161, 128,  22, 128}},
+    [107] = {.c = {183, 116,  59, 128}},
+    [108] = {.c = {127, 191,  47, 128}},
+    [109] = {.c = {148, 178,  85, 128}},
+    [110] = {.c = {170, 166,  16, 128}},
+    [111] = {.c = {191, 153,  53, 128}},
+    [112] = {.c = {162, 128, 128,   0}},
+    [113] = {.c = {184, 115, 165,   0}},
+    [114] = {.c = {205, 103,  97,   0}},
+    [115] = {.c = {227,  91, 134,   0}},
+    [116] = {.c = {170, 165, 122,   0}},
+    [117] = {.c = {192, 153, 159,   0}},
+    [118] = {.c = {213, 141,  91,   0}},
+    [119] = {.c = {235, 128, 128,   0}},
+    [120] = {.c = {162, 128, 128, 128}},
+    [121] = {.c = {184, 115, 165, 128}},
+    [122] = {.c = {205, 103,  97, 128}},
+    [123] = {.c = {227,  91, 134, 128}},
+    [124] = {.c = {170, 165, 122, 128}},
+    [125] = {.c = {192, 153, 159, 128}},
+    [126] = {.c = {213, 141,  91, 128}},
+    [127] = {.c = {235, 128, 128, 128}},
+    [128] = {.c = {125, 128, 128,   0}},
+    [129] = {.c = {136, 122, 147,   0}},
+    [130] = {.c = {147, 115, 112,   0}},
+    [131] = {.c = {158, 109, 131,   0}},
+    [132] = {.c = {129, 147, 125,   0}},
+    [133] = {.c = {140, 141, 144,   0}},
+    [134] = {.c = {151, 134, 109,   0}},
+    [135] = {.c = {162, 128, 128,   0}},
+    [136] = {.c = { 16, 128, 128,   0}},
+    [137] = {.c = { 27, 122, 147,   0}},
+    [138] = {.c = { 38, 115, 112,   0}},
+    [139] = {.c = { 49, 109, 131,   0}},
+    [140] = {.c = { 20, 147, 125,   0}},
+    [141] = {.c = { 31, 141, 144,   0}},
+    [142] = {.c = { 42, 134, 109,   0}},
+    [143] = {.c = { 53, 128, 128,   0}},
+    [144] = {.c = {147, 115, 165,   0}},
+    [145] = {.c = {158, 109, 184,   0}},
+    [146] = {.c = {169, 103, 150,   0}},
+    [147] = {.c = {180,  97, 168,   0}},
+    [148] = {.c = {151, 134, 162,   0}},
+    [149] = {.c = {162, 128, 181,   0}},
+    [150] = {.c = {173, 122, 146,   0}},
+    [151] = {.c = {184, 115, 165,   0}},
+    [152] = {.c = { 38, 115, 165,   0}},
+    [153] = {.c = { 49, 109, 184,   0}},
+    [154] = {.c = { 60, 103, 150,   0}},
+    [155] = {.c = { 71,  97, 168,   0}},
+    [156] = {.c = { 42, 134, 162,   0}},
+    [157] = {.c = { 53, 128, 181,   0}},
+    [158] = {.c = { 64, 122, 146,   0}},
+    [159] = {.c = { 75, 115, 165,   0}},
+    [160] = {.c = {168, 103,  97,   0}},
+    [161] = {.c = {179,  97, 116,   0}},
+    [162] = {.c = {190,  91,  81,   0}},
+    [163] = {.c = {201,  84, 100,   0}},
+    [164] = {.c = {172, 122,  94,   0}},
+    [165] = {.c = {183, 116, 113,   0}},
+    [166] = {.c = {194, 110,  78,   0}},
+    [167] = {.c = {205, 103,  97,   0}},
+    [168] = {.c = { 59, 103,  97,   0}},
+    [169] = {.c = { 70,  97, 116,   0}},
+    [170] = {.c = { 81,  91,  81,   0}},
+    [171] = {.c = { 92,  84, 100,   0}},
+    [172] = {.c = { 63, 122,  94,   0}},
+    [173] = {.c = { 74, 116, 113,   0}},
+    [174] = {.c = { 85, 110,  78,   0}},
+    [175] = {.c = { 96, 103,  97,   0}},
+    [176] = {.c = {190,  91, 134,   0}},
+    [177] = {.c = {201,  84, 153,   0}},
+    [178] = {.c = {211,  78, 118,   0}},
+    [179] = {.c = {222,  72, 137,   0}},
+    [180] = {.c = {194, 110, 131,   0}},
+    [181] = {.c = {205, 103, 150,   0}},
+    [182] = {.c = {216,  97, 115,   0}},
+    [183] = {.c = {227,  91, 134,   0}},
+    [184] = {.c = { 81,  91, 134,   0}},
+    [185] = {.c = { 92,  84, 153,   0}},
+    [186] = {.c = {102,  78, 118,   0}},
+    [187] = {.c = {113,  72, 137,   0}},
+    [188] = {.c = { 85, 110, 131,   0}},
+    [189] = {.c = { 96, 103, 150,   0}},
+    [190] = {.c = {107,  97, 115,   0}},
+    [191] = {.c = {118,  91, 134,   0}},
+    [192] = {.c = {133, 165, 122,   0}},
+    [193] = {.c = {144, 159, 141,   0}},
+    [194] = {.c = {155, 153, 106,   0}},
+    [195] = {.c = {166, 146, 125,   0}},
+    [196] = {.c = {138, 184, 119,   0}},
+    [197] = {.c = {149, 178, 138,   0}},
+    [198] = {.c = {159, 172, 103,   0}},
+    [199] = {.c = {170, 165, 122,   0}},
+    [200] = {.c = { 24, 165, 122,   0}},
+    [201] = {.c = { 35, 159, 141,   0}},
+    [202] = {.c = { 46, 153, 106,   0}},
+    [203] = {.c = { 57, 146, 125,   0}},
+    [204] = {.c = { 29, 184, 119,   0}},
+    [205] = {.c = { 40, 178, 138,   0}},
+    [206] = {.c = { 50, 172, 103,   0}},
+    [207] = {.c = { 61, 165, 122,   0}},
+    [208] = {.c = {155, 153, 159,   0}},
+    [209] = {.c = {166, 146, 178,   0}},
+    [210] = {.c = {177, 140, 143,   0}},
+    [211] = {.c = {188, 134, 162,   0}},
+    [212] = {.c = {159, 172, 156,   0}},
+    [213] = {.c = {170, 165, 175,   0}},
+    [214] = {.c = {181, 159, 140,   0}},
+    [215] = {.c = {192, 153, 159,   0}},
+    [216] = {.c = { 46, 153, 159,   0}},
+    [217] = {.c = { 57, 146, 178,   0}},
+    [218] = {.c = { 68, 140, 143,   0}},
+    [219] = {.c = { 79, 134, 162,   0}},
+    [220] = {.c = { 50, 172, 156,   0}},
+    [221] = {.c = { 61, 165, 175,   0}},
+    [222] = {.c = { 72, 159, 140,   0}},
+    [223] = {.c = { 83, 153, 159,   0}},
+    [224] = {.c = {176, 141,  91,   0}},
+    [225] = {.c = {187, 134, 110,   0}},
+    [226] = {.c = {198, 128,  75,   0}},
+    [227] = {.c = {209, 122,  94,   0}},
+    [228] = {.c = {180, 159,  88,   0}},
+    [229] = {.c = {191, 153, 106,   0}},
+    [230] = {.c = {202, 147,  72,   0}},
+    [231] = {.c = {213, 141,  91,   0}},
+    [232] = {.c = { 67, 141,  91,   0}},
+    [233] = {.c = { 78, 134, 110,   0}},
+    [234] = {.c = { 89, 128,  75,   0}},
+    [235] = {.c = {100, 122,  94,   0}},
+    [236] = {.c = { 71, 159,  88,   0}},
+    [237] = {.c = { 82, 153, 106,   0}},
+    [238] = {.c = { 93, 147,  72,   0}},
+    [239] = {.c = {104, 141,  91,   0}},
+    [240] = {.c = {198, 128, 128,   0}},
+    [241] = {.c = {209, 122, 147,   0}},
+    [242] = {.c = {220, 115, 112,   0}},
+    [243] = {.c = {231, 109, 131,   0}},
+    [244] = {.c = {202, 147, 125,   0}},
+    [245] = {.c = {213, 141, 144,   0}},
+    [246] = {.c = {224, 134, 109,   0}},
+    [247] = {.c = {235, 128, 128,   0}},
+    [248] = {.c = { 89, 128, 128,   0}},
+    [249] = {.c = {100, 122, 147,   0}},
+    [250] = {.c = {111, 115, 112,   0}},
+    [251] = {.c = {122, 109, 131,   0}},
+    [252] = {.c = { 93, 147, 125,   0}},
+    [253] = {.c = {104, 141, 144,   0}},
+    [254] = {.c = {115, 134, 109,   0}},
+    [255] = {.c = {126, 128, 128,   0}},
+  };
+  static const struct _lut_group_s default_lg = {
+    .lut24 = { 0x0,  0x7,  0x8,  0xf},
+    .lut28 = {0x00, 0x77, 0x88, 0xff},
+    .lut48 = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+              0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}
+  };
+  unsigned int r;
 
   /* Reset the colour LUTs */
-  for (r = 0; r < MAX_REGIONS; ++r)
-  {
+  for (r = 0; r < MAX_REGIONS; ++r) {
     memcpy (dvbsub->colours + r * 256, default_clut, sizeof (default_clut));
-    memcpy (dvbsub->trans + r * 256, default_trans, sizeof (default_trans));
+    dvbsub->clut_gen[r] = 0;
   }
 
   /* Reset the colour index LUTs */
   for (r = 0; r < MAX_REGIONS; ++r)
-  {
-    dvbsub->lut[r].lut24[0] = 0x0;
-    dvbsub->lut[r].lut24[1] = 0x7;
-    dvbsub->lut[r].lut24[2] = 0x8;
-    dvbsub->lut[r].lut24[3] = 0xF;
-    dvbsub->lut[r].lut28[0] = 0x00;
-    dvbsub->lut[r].lut28[1] = 0x77;
-    dvbsub->lut[r].lut28[2] = 0x88;
-    dvbsub->lut[r].lut28[3] = 0xFF;
-    for (i = 0; i < 16; ++i)
-      dvbsub->lut[r].lut48[i] = i | i << 4;
-  }
+    dvbsub->lut[r] = default_lg;
 
   _clut_init (dvbsub);
-  dvbsub->color_gen = 0;
 }
 
 static void update_region (region_t *reg, uint32_t region_id,
@@ -626,6 +941,7 @@ static void process_CLUT_definition_segment(dvbsub_func_t *dvbsub) {
   CLUT_id = p[0]; p++;
   /* CLUT_version_number = (p[0] & 0xf0) >> 4; */ p++;
   q = _clut_find (dvbsub, CLUT_id, 1);
+  CLUT_id = (q - dvbsub->colours) >> 8;
 
   while (p < e) {
     clut_union_t un;
@@ -653,7 +969,7 @@ static void process_CLUT_definition_segment(dvbsub_func_t *dvbsub) {
     }
     if (un.u32 != q[CLUT_entry_id].u32) {
       q[CLUT_entry_id].u32 = un.u32;
-      dvbsub->color_gen = 0;
+      dvbsub->clut_gen[CLUT_id] = 0;
       n++;
     }
   }
@@ -722,17 +1038,17 @@ static void process_page_composition_segment (dvbsub_func_t *dvbsub) {
   unsigned int r;
   const uint8_t *p = dvbsub->buf + dvbsub->i, *e;
 
-  dvbsub->page.page_id = _X_BE_16 (p + 0);
+  dvbsub->page.id = _X_BE_16 (p + 0);
   e = p + 4 + _X_BE_16 (p + 2);
   dvbsub->i = e - dvbsub->buf;
 
-  dvbsub->page.page_time_out = p[4];
+  dvbsub->page.time_out = p[4];
 
   version = p[5] >> 4;
-  if (version == dvbsub->page.page_version_number)
+  if (version == dvbsub->page.version)
     return;
-  dvbsub->page.page_version_number = version;
-  dvbsub->page.page_state = (p[5] >> 2) & 3;
+  dvbsub->page.version = version;
+  dvbsub->page.state = (p[5] >> 2) & 3;
   p += 6;
 
   for (r=0; r<dvbsub->max_regions; r++) { /* reset */
@@ -746,7 +1062,7 @@ static void process_page_composition_segment (dvbsub_func_t *dvbsub) {
     region_x = _X_BE_16 (p + 2);
     region_y = _X_BE_16 (p + 4);
     p += 6;
-    lprintf ("page %d region %d @ (%d, %d).\n", dvbsub->page.page_id, region_id, region_x, region_y);
+    lprintf ("page %d region %d @ (%d, %d).\n", dvbsub->page.id, region_id, region_x, region_y);
     if (region_id >= MAX_REGIONS)
       continue;
     if (region_id >= dvbsub->max_regions)
@@ -767,7 +1083,7 @@ static void process_region_composition_segment (dvbsub_func_t *dvbsub) {
     object_x, object_y /*, foreground_pixel_code, background_pixel_code */;
   const uint8_t *p = dvbsub->buf + dvbsub->i, *e;
 
-  dvbsub->page.page_id = _X_BE_16 (p + 0);
+  dvbsub->page.id = _X_BE_16 (p + 0);
   e = p + 4 + _X_BE_16 (p + 2);
   dvbsub->i = e - dvbsub->buf;
 
@@ -784,7 +1100,7 @@ static void process_region_composition_segment (dvbsub_func_t *dvbsub) {
   region_4_bit_pixel_code = p[13] >> 4;
   /*region_2_bit_pixel_code = (p[13] >> 2) & 3; */
   p += 14;
-  lprintf ("page %d region %d compose %d x %d.\n", dvbsub->page.page_id, region_id, region_width, region_height);
+  lprintf ("page %d region %d compose %d x %d.\n", dvbsub->page.id, region_id, region_width, region_height);
 
   if(region_id>=MAX_REGIONS)
     return;
@@ -792,10 +1108,10 @@ static void process_region_composition_segment (dvbsub_func_t *dvbsub) {
   if (region_id >= dvbsub->max_regions)
     dvbsub->max_regions = region_id + 1;
 
-  if ( dvbsub->regions[region_id].version_number == region_version_number )
+  if ( dvbsub->regions[region_id].version == region_version_number )
     return;
 
-  dvbsub->regions[region_id].version_number = region_version_number;
+  dvbsub->regions[region_id].version = region_version_number;
 
   /* Check if region size has changed and fill background. */
   update_region (&dvbsub->regions[region_id], region_id, region_width, region_height,
@@ -830,7 +1146,7 @@ static void process_object_data_segment (dvbsub_func_t *dvbsub) {
   sparse_array_entry_t *start, *stop;
   const uint8_t *p = dvbsub->buf + dvbsub->i, *e;
 
-  dvbsub->page.page_id = _X_BE_16 (p);
+  dvbsub->page.id = _X_BE_16 (p);
   e = p + 4 + _X_BE_16 (p + 2);
   dvbsub->curr_obj = object_id = _X_BE_16 (p + 4);
   /* object_version_number = p[6] >> 4; */
@@ -944,8 +1260,32 @@ static void downscale_region_image( region_t *reg, unsigned char *dest, int dest
 }
 
 static void recalculate_trans (dvb_spu_decoder_t *this) {
-  _x_spu_dvb_opacity (this->stream->xine, this->dvbsub.trans,
-    &this->dvbsub.colours[0].c, &this->dvbsub.color_gen, this->dvbsub.max_regions * 256);
+  uint32_t u;
+  int gen = this->dvbsub.clut_gen[0], *list;
+
+  _x_spu_dvb_opacity (this->stream->xine, this->dvbsub.trans, &this->dvbsub.colours[0].c, &gen, 256);
+  this->dvbsub.clut_gen[0] = gen;
+
+  /* ARGH: using clut_gen directly yields a false gcc7 array range warning. */
+  list = this->dvbsub.clut_gen;
+  for (u = 1; u < MAX_REGIONS; ) {
+    uint32_t v;
+
+    list[MAX_REGIONS] = ~gen;
+    while (list[u] == gen)
+      u++;
+    if (u >= MAX_REGIONS)
+      break;
+    v = u;
+    list[MAX_REGIONS] = gen;
+    while (list[u] != gen)
+      u++;
+    gen = list[v];
+    _x_spu_dvb_opacity (this->stream->xine, this->dvbsub.trans + v * 256,
+      &this->dvbsub.colours[v * 256].c, &gen, (u - v) * 256);
+    while (v < u)
+      list[v++] = gen;
+  }
 }
 
 static void draw_subtitles (dvb_spu_decoder_t * this)
@@ -1019,7 +1359,7 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
     }
   }
 
-  page_time_out = this->dvbsub.page.page_time_out;
+  page_time_out = this->dvbsub.page.time_out;
   lprintf ("vpts %" PRId64 ", page_time_out %d.\n", this->vpts, page_time_out);
   /* NOTE: i have seen only the value 65 here so far. either we got the wrong field there,
    * or this means 6.5 seconds? */
@@ -1131,19 +1471,19 @@ static void spudec_decode_data (spu_decoder_t * this_gen, buf_element_t * buf) {
     const uint8_t *buf = this->dvbsub.buf + this->dvbsub.i;
     /* SUBTITLING SEGMENT */
     this->dvbsub.i += 2;
-    this->dvbsub.page.page_id = _X_BE_16 (buf + 2);
+    this->dvbsub.page.id = _X_BE_16 (buf + 2);
     new_i = this->dvbsub.i + 4 + _X_BE_16 (buf + 4);
 
     /* only process complete segments */
     if (new_i > (this->pes_pkt_wrptr - this->pes_pkt))
       break;
     /* verify we've the right segment */
-    if (this->dvbsub.page.page_id != this->spu_descriptor.comp_page_id) {
+    if (this->dvbsub.page.id != this->spu_descriptor.comp_page_id) {
       if (this->spu_descriptor.comp_page_id || this->spu_descriptor.lang[0])
         continue;
       xprintf (this->stream->xine, XINE_VERBOSITY_LOG,
-        LOG_MODULE ": warning: got page %d packet without initial descriptor.\n", (int)this->dvbsub.page.page_id);
-      this->spu_descriptor.comp_page_id = this->dvbsub.page.page_id;
+        LOG_MODULE ": warning: got page %d packet without initial descriptor.\n", (int)this->dvbsub.page.id);
+      this->spu_descriptor.comp_page_id = this->dvbsub.page.id;
     }
     /* SEGMENT_DATA_FIELD */
     switch (buf[1]) {
@@ -1189,9 +1529,9 @@ static void spudec_reset (spu_decoder_t * this_gen)
   _hide_overlays(this);
 
   for (i = 0; i < MAX_REGIONS; i++)
-    this->dvbsub.regions[i].version_number = 0xff;
-  this->dvbsub.page.page_version_number = 0xff;
-  reset_clut (&this->dvbsub);
+    this->dvbsub.regions[i].version = 0x3f;
+  this->dvbsub.page.version = 0x3f;
+  /* _clut_reset (&this->dvbsub); */
   sparse_array_clear (&this->dvbsub.object_pos);
 
   this->pes_pkt_wrptr = this->pes_pkt;
@@ -1247,9 +1587,11 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
   sparse_array_new (&this->dvbsub.object_pos);
 
   for (i = 0; i < MAX_REGIONS; i++) {
-    this->dvbsub.regions[i].version_number = 0xff;
+    this->dvbsub.regions[i].version = 0x3f;
   }
-  this->dvbsub.page.page_version_number = 0xff;
+  this->dvbsub.page.version = 0x3f;
+
+  _clut_reset (&this->dvbsub);
 
   return &this->spu_decoder;
 }
@@ -1282,3 +1624,5 @@ const plugin_info_t xine_plugin_info[] EXPORTED = {
    &init_spu_decoder_plugin},
   {PLUGIN_NONE, 0, NULL, 0, NULL, NULL}
 };
+
+#endif /* GEN_DEFAULT_CLUT */
