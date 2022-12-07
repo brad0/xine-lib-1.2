@@ -35,18 +35,6 @@
 #include <stdio.h>
 #include "../../include/xine/xineutils.h"
 
-#define YUVA(i,r,g,b,a) \
-  default_clut[i][0] = COMPUTE_Y (r, g, b); \
-  default_clut[i][1] = COMPUTE_U (r, g, b); \
-  default_clut[i][2] = COMPUTE_V (r, g, b); \
-  default_clut[i][3] = a ^ 255;
-
-#define GETBIT(s, v1, v2, tr) \
-  r = s + ((i & 1) ? v1 : 0) + ((i & 0x10) ? v2 : 0); \
-  g = s + ((i & 2) ? v1 : 0) + ((i & 0x20) ? v2 : 0); \
-  b = s + ((i & 4) ? v1 : 0) + ((i & 0x40) ? v2 : 0); \
-  a = tr
-
 int main (int argn, char **argv) {
   int y_r_table[256];
   int y_g_table[256];
@@ -58,6 +46,14 @@ int main (int argn, char **argv) {
   int v_g_table[256];
   uint8_t default_clut[256][4];
   int i;
+
+  static const uint8_t f[5 * 4 * 2] = {
+    0,  85, 0, 170,   0,   0,   0,   0,
+    0,  85, 0, 170,   0,   0, 128, 128,
+    0,  43, 0,  85, 127, 127,   0,   0,
+    0,  43, 0,  85,   0,   0,   0,   0,
+    0, 255, 0,   0,   0,   0,   0,   0
+  };
 
   /* ITU-R 601 */
 #define KB 0.114
@@ -90,22 +86,27 @@ int main (int argn, char **argv) {
     v_b_table[i] = VB * i;
   }
 
-  YUVA (0, 0, 0, 0, 0);
-  for (i = 1; i < 8; i++) {
-    uint8_t r, g, b, a;
-    GETBIT (0, 255, 0, 63);
-    YUVA (i, r, g, b, a);
-  }
+#define YUVA(i,r,g,b,trans) do { \
+  default_clut[i][0] = COMPUTE_Y (r, g, b); \
+  default_clut[i][1] = COMPUTE_U (r, g, b); \
+  default_clut[i][2] = COMPUTE_V (r, g, b); \
+  default_clut[i][3] = trans; \
+} while (0)
+
+  YUVA (0, 0, 0, 0, 255);
+  for (i = 1; i < 8; i++)
+    YUVA (i, f[32 + ((i >> 0) & 1)], f[32 + ((i >> 1) & 1)], f[32 + ((i >> 2) & 1)], 192);
   for (; i < 256; i++) {
-    uint8_t r, g, b, a;
-    switch (i & 0x88) {
-      case 0x00: GETBIT(  0, 85, 170, 255); break;
-      case 0x08: GETBIT(  0, 85, 170, 127); break;
-      case 0x80: GETBIT(127, 43,  85, 255); break;
-      default  : GETBIT(  0, 43,  85, 255); break;
-    }
-    YUVA (i, r, g, b, a);
+    uint8_t j, r, g, b, trans;
+    /* bits 7, 3 --> 4, 3 */
+    const uint8_t *t = f + ((((i & 0x88) * 0x09) >> 3) & 0x18);
+    r = t[0 + ((i >> 0) & 1)] + t[2 + ((i >> 4) & 1)] + t[4];
+    g = t[0 + ((i >> 1) & 1)] + t[2 + ((i >> 5) & 1)] + t[4];
+    b = t[0 + ((i >> 2) & 1)] + t[2 + ((i >> 6) & 1)] + t[4];
+    trans = t[6];
+    YUVA (i, r, g, b, trans);
   }
+
   printf ("  static const clut_union_t default_clut[256] = {\n");
   for (i = 0; i < 256; i++)
     printf ("    [%3d] = {.c = {%3u, %3u, %3u, %3u}},\n", i,
@@ -335,6 +336,7 @@ typedef struct {
   region_t              regions[MAX_REGIONS];
   clut_union_t          colours[MAX_REGIONS * 256];
   uint8_t               trans[MAX_REGIONS * 256];
+  uint8_t               clut_cm[MAX_REGIONS];
   int                   clut_gen[MAX_REGIONS + 1];
   uint32_t              clut_num;
   uint8_t               clut_ids[256];
@@ -664,6 +666,7 @@ static void _clut_reset (dvbsub_func_t *dvbsub) {
   /* Reset the colour LUTs */
   for (r = 0; r < MAX_REGIONS; ++r) {
     memcpy (dvbsub->colours + r * 256, default_clut, sizeof (default_clut));
+    dvbsub->clut_cm[r] = 10; /* SD, mpeg range */
     dvbsub->clut_gen[r] = 0;
   }
 
@@ -926,6 +929,81 @@ static void decode_8bit_pixel_code_string (dvbsub_func_t *dvbsub, int r, int n)
   }
 }
 
+static void process_alt_CLUT_segment (dvbsub_func_t *dvbsub) {
+  const uint8_t *p, *e;
+  clut_union_t *q;
+  uint32_t /* page_id, CLUT_version_number, */ CLUT_id, flags, d10;
+  int n = 0;
+
+  p = dvbsub->buf + dvbsub->i;
+  /* page_id = _X_BE_16 (p); */
+  e = p + 4 + _X_BE_16 (p + 2);
+  dvbsub->i = e - dvbsub->buf;
+
+  CLUT_id = p[4];
+  /* CLUT_version_number = (p[5] & 0xf0) >> 4; */
+  flags = _X_BE_16 (p + 6);
+  d10 = ((flags >> 9) & 7) == 1;
+  p += 8;
+
+  q = _clut_find (dvbsub, CLUT_id, 1);
+  CLUT_id = (q - dvbsub->colours) >> 8;
+
+  if (d10) {
+    /* paranoia */
+    const uint8_t *m = p + 256 * 5;
+
+    if (e > m)
+      e = m;
+
+    while (p < e) {
+      clut_union_t un;
+      uint32_t v = _X_BE_32 (p + 1);
+
+      un.c.y = p[0];
+      un.c.cr = v >> 22;
+      un.c.cb = v >> 12;
+      un.c.foo = v >> 2;
+      p += 5;
+
+      if (un.u32 != q[0].u32) {
+        q[0].u32 = un.u32;
+        dvbsub->clut_cm[CLUT_id] = 2; /* HD, mpeg range */
+        dvbsub->clut_gen[CLUT_id] = 0;
+        n++;
+      }
+      q++;
+    }
+  } else {
+    /* paranoia */
+    const uint8_t *m = p + 256 * 4;
+
+    if (e > m)
+      e = m;
+
+    while (p < e) {
+      clut_union_t un;
+
+      un.c.y  = p[0];
+      un.c.cr = p[1];
+      un.c.cb = p[2];
+      un.c.foo = p[3];
+      p += 4;
+
+      if (un.u32 != q[0].u32) {
+        q[0].u32 = un.u32;
+        dvbsub->clut_cm[CLUT_id] = 2; /* HD, mpeg range */
+        dvbsub->clut_gen[CLUT_id] = 0;
+        n++;
+      }
+      q++;
+    }
+  }
+
+  (void)n;
+  lprintf ("alt_clut %d bits %d with %d new colors.\n", (int)CLUT_id, d10 ? 10 : 8, n);
+}
+
 static void process_CLUT_definition_segment(dvbsub_func_t *dvbsub) {
   const uint8_t *p, *e;
   clut_union_t *q;
@@ -969,6 +1047,7 @@ static void process_CLUT_definition_segment(dvbsub_func_t *dvbsub) {
     }
     if (un.u32 != q[CLUT_entry_id].u32) {
       q[CLUT_entry_id].u32 = un.u32;
+      dvbsub->clut_cm[CLUT_id] = 10; /* SD, mpeg range */
       dvbsub->clut_gen[CLUT_id] = 0;
       n++;
     }
@@ -989,8 +1068,13 @@ static void process_pixel_data_sub_block (dvbsub_func_t *dvbsub, int r, unsigned
 
     switch (data_type) {
       case 0:
+        /* FIXME: 2017 spec does not mention a data type of 0x00.
+         * it should be treated as unknown/reserved.
+         * however, this skip/fall through code has been imported from
+         * somewhere back in 2004. it seems to be some workaround for
+         * an old buggy encoder, so lets keep it for now. */
         p++;
-        /* FIXME: break? */
+        /* fall through */
       case 0x10:
         dvbsub->i = p - dvbsub->buf;
         decode_2bit_pixel_code_string (dvbsub, r, n - 1);
@@ -1027,6 +1111,9 @@ static void process_pixel_data_sub_block (dvbsub_func_t *dvbsub, int r, unsigned
         dvbsub->y += 2;
         break;
       default:
+        /* FIXME: we have neither a data size nor sync bytes.
+         * maybe we should just stop here like this?
+         * p = e; */
         lprintf ("unimplemented data_type 0x%02x in pixel_data_sub_block\n", data_type);
     }
   }
@@ -1338,19 +1425,14 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
         }
         {
           clut_union_t *c = _clut_find (&this->dvbsub, reg->CLUT_id, 0);
-#undef _SPUDVB_CM
-#ifdef _SPUDVB_CM
+          uint32_t clut_offs = c - this->dvbsub.colours;
           clut_union_t save[4];
+
           memcpy (save, c, sizeof (save));
-          _X_SET_CLUT_CM (&c->u32, (known_cm << 1) | known_fullrange);
-#else
-          /* All DVB subs I have seen so far use same color matrix as main video. */
-#endif
+          _X_SET_CLUT_CM (&c->u32, this->dvbsub.clut_cm[clut_offs >> 8]);
           this->stream->osd_renderer->set_palette (reg->osd, &c->u32,
-            this->dvbsub.trans + (c - this->dvbsub.colours));
-#ifdef _SPUDVB_CM
+            this->dvbsub.trans + clut_offs);
           memcpy (c, save, sizeof (save));
-#endif
           lprintf ("region %d draw %d x %d.\n", r, img_width, reg->height);
           this->stream->osd_renderer->draw_bitmap (reg->osd, img, 0, 0, img_width, reg->height, NULL);
         }
@@ -1501,6 +1583,9 @@ static void spudec_decode_data (spu_decoder_t * this_gen, buf_element_t * buf) {
         break;
       case 0x14:
         process_display_definition_segment (&this->dvbsub);
+        break;
+      case 0x16:
+        process_alt_CLUT_segment (&this->dvbsub);
         break;
       case 0x80:
         /* Page is now completely rendered */
