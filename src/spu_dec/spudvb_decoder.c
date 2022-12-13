@@ -138,6 +138,10 @@ int main (int argn, char **argv) {
 #define SPU_MAX_WIDTH 1920
 #define SPU_MAX_HEIGHT 1080
 
+#ifndef INT64_MAX
+#  define INT64_MAX ((int64_t)((~(uint64_t)0) >> 1))
+#endif
+
 /* sparse_array - handle large arrays efficiently when only a few entries are used */
 
 typedef struct {
@@ -292,18 +296,24 @@ typedef struct {
   uint8_t               time_out;
   uint8_t               version:6, state:2;
   struct {
-    uint32_t            x:16, y:15, is_visible:1;
+    uint16_t            x, y;
   }                     regions[MAX_REGIONS];
 } page_t;
 
 typedef struct {
   uint8_t               version;
-  uint8_t               empty;
   uint8_t               depth;
   uint8_t               CLUT_id;
+#define _REGION_FLAG_CHANGED 1
+#define _REGION_FLAG_FILL    2
+#define _REGION_FLAG_SHOW    4
+#define _REGION_FLAG_VISIBLE 8
+  uint8_t               flags;
   uint16_t              width, height;
-  unsigned char         *img;
-  osd_object_t          *osd;
+  int64_t               show_vpts;
+  int64_t               hide_vpts;
+  unsigned char        *img;
+  osd_object_t         *osd;
 } region_t;
 
 typedef union {
@@ -326,14 +336,21 @@ typedef struct {
   int                   y;
   unsigned int          curr_obj;
   unsigned int          curr_reg[64];
+
   uint8_t              *buf;
   int                   i;
   int                   i_bits;
+
   int                   compat_depth;
-  unsigned int          max_regions;
+
   page_t                page;
   dds_t                 dds;
+
+  uint32_t              region_num;
+  uint8_t               region_ids[256];
+  int64_t               region_vpts[MAX_REGIONS];
   region_t              regions[MAX_REGIONS];
+
   clut_union_t          colours[MAX_REGIONS * 256];
   uint8_t               trans[MAX_REGIONS * 256];
   uint8_t               clut_cm[MAX_REGIONS];
@@ -343,6 +360,7 @@ typedef struct {
   struct _lut_group_s {
     uint8_t             lut24[4], lut28[4], lut48[16];
   }                     lut[MAX_REGIONS];
+
   sparse_array_t        object_pos;
 } dvbsub_func_t;
 
@@ -356,6 +374,7 @@ typedef struct dvb_spu_decoder_s {
   char                 *pes_pkt_wrptr;
   unsigned int          pes_pkt_size;
 
+  int                   timeout;
   int64_t               vpts;
 
   dvbsub_func_t         dvbsub;
@@ -364,6 +383,31 @@ typedef struct dvb_spu_decoder_s {
   char                  pes_pkt[65 * 1024];
 
 } dvb_spu_decoder_t;
+
+static void _region_init (dvbsub_func_t *dvbsub) {
+  dvbsub->region_num = 0;
+  memset (dvbsub->region_ids, 255, sizeof (dvbsub->region_ids));
+}
+
+static void _region_deinit (dvbsub_func_t *dvbsub) {
+  (void)dvbsub;
+}
+
+static uint32_t _region_find (dvbsub_func_t *dvbsub, uint32_t id, int new) {
+  uint32_t u;
+
+  id &= 255;
+  u = dvbsub->region_ids[id];
+  if (u != 255)
+    return u;
+    
+  if (new && (dvbsub->region_num < MAX_REGIONS)) {
+    dvbsub->region_ids[id] = u = dvbsub->region_num++;
+    return u;
+  }
+
+  return ~0u;
+}
 
 static void _clut_init (dvbsub_func_t *dvbsub) {
   dvbsub->clut_num = 0;
@@ -698,13 +742,13 @@ static void update_region (region_t *reg, uint32_t region_id,
       lprintf ("region %d no memory.\n", (int)region_id);
       return;
     }
-    reg->empty = 0;
+    reg->flags &= ~_REGION_FLAG_FILL;
     reg->img[0] = ~fill_color;
   }
 
-  if ((fill_color >= 0) && (!reg->empty || (reg->img[0] != fill_color))) {
+  if ((fill_color >= 0) && (!(reg->flags & _REGION_FLAG_FILL) || (reg->img[0] != fill_color))) {
     memset (reg->img, fill_color, region_width * region_height);
-    reg->empty = 1;
+    reg->flags |= _REGION_FLAG_FILL;
     lprintf ("region %d fill color %d.\n", region_id, fill_color);
   }
   reg->width = region_width;
@@ -721,7 +765,8 @@ static void plot (dvbsub_func_t *dvbsub, int r, uint32_t run_length, uint8_t pix
   dvbsub->x += e - i;
   while (i < e)
     reg->img[i++] = pixel;
-  reg->empty = 0;
+  reg->flags |= _REGION_FLAG_CHANGED;
+  reg->flags &= ~_REGION_FLAG_FILL;
 }
 
 static const uint8_t *lookup_lut (const dvbsub_func_t *dvbsub, int r)
@@ -1138,32 +1183,31 @@ static void process_page_composition_segment (dvbsub_func_t *dvbsub) {
   dvbsub->page.state = (p[5] >> 2) & 3;
   p += 6;
 
-  for (r=0; r<dvbsub->max_regions; r++) { /* reset */
-    dvbsub->page.regions[r].is_visible = 0;
+  for (r = 0; r < dvbsub->region_num; r++) { /* reset */
+    dvbsub->regions[r].flags |= _REGION_FLAG_CHANGED;
+    dvbsub->regions[r].flags &= ~_REGION_FLAG_SHOW;
   }
 
   while (p < e) {
-    unsigned int region_id, region_x, region_y;
+    unsigned int region_id, region_index, region_x, region_y;
     region_id = p[0];
+    region_index = _region_find (dvbsub, region_id, 1);
     /* p[1] reserved */
     region_x = _X_BE_16 (p + 2);
     region_y = _X_BE_16 (p + 4);
     p += 6;
-    lprintf ("page %d region %d @ (%d, %d).\n", dvbsub->page.id, region_id, region_x, region_y);
-    if (region_id >= MAX_REGIONS)
+    lprintf ("page %u region %u @ (%u, %u).\n", dvbsub->page.id, region_id, region_x, region_y);
+    if (region_index == ~0u)
       continue;
-    if (region_id >= dvbsub->max_regions)
-      dvbsub->max_regions = region_id + 1;
-
-    dvbsub->page.regions[region_id].x = region_x;
-    dvbsub->page.regions[region_id].y = region_y;
-    dvbsub->page.regions[region_id].is_visible = 1;
+    dvbsub->page.regions[region_index].x = region_x;
+    dvbsub->page.regions[region_index].y = region_y;
+    dvbsub->regions[region_index].flags |= _REGION_FLAG_CHANGED | _REGION_FLAG_SHOW;
   }
 }
 
 
 static void process_region_composition_segment (dvbsub_func_t *dvbsub) {
-  unsigned int region_id, region_version_number, region_fill_flag,
+  unsigned int region_id, region_index, region_version_number, region_fill_flag,
     region_width, region_height, region_level_of_compatibility, region_depth, CLUT_id,
     /* region_8_bit_pixel_code, */ region_4_bit_pixel_code /*, region_2_bit_pixel_code*/;
   unsigned int object_id, object_type, /*object_provider_flag,*/
@@ -1189,23 +1233,21 @@ static void process_region_composition_segment (dvbsub_func_t *dvbsub) {
   p += 14;
   lprintf ("page %d region %d compose %d x %d.\n", dvbsub->page.id, region_id, region_width, region_height);
 
-  if(region_id>=MAX_REGIONS)
+  region_index = _region_find (dvbsub, region_id, 1);
+  if (region_index == ~0u)
     return;
-
-  if (region_id >= dvbsub->max_regions)
-    dvbsub->max_regions = region_id + 1;
-
-  if ( dvbsub->regions[region_id].version == region_version_number )
+  if (dvbsub->regions[region_index].version == region_version_number)
     return;
+  dvbsub->regions[region_index].version = region_version_number;
 
-  dvbsub->regions[region_id].version = region_version_number;
-
+  dvbsub->regions[region_index].flags |= _REGION_FLAG_CHANGED;
+  /* dvbsub->regions[region_index].flags &= ~_REGION_FLAG_SHOW; */
   /* Check if region size has changed and fill background. */
-  update_region (&dvbsub->regions[region_id], region_id, region_width, region_height,
+  update_region (&dvbsub->regions[region_index], region_id, region_width, region_height,
     region_fill_flag ? (int32_t)region_4_bit_pixel_code : -1);
-  dvbsub->regions[region_id].CLUT_id = CLUT_id;
+  dvbsub->regions[region_index].CLUT_id = CLUT_id;
 
-  sparse_array_unset (&dvbsub->object_pos, region_id, 0xff);
+  sparse_array_unset (&dvbsub->object_pos, region_index, 0xff);
 
   while (p < e) {
     object_id = _X_BE_16 (p);
@@ -1215,7 +1257,7 @@ static void process_region_composition_segment (dvbsub_func_t *dvbsub) {
     object_y = _X_BE_16 (p + 4) & 0x0fff;
     p += 6;
 
-    sparse_array_set (&dvbsub->object_pos, (object_id << 8) | region_id, (object_x << 16) | object_y);
+    sparse_array_set (&dvbsub->object_pos, (object_id << 8) | region_index, (object_x << 16) | object_y);
 
     if ((object_type == 0x01) || (object_type == 0x02)) {
       /* foreground_pixel_code = p[0]; */
@@ -1242,7 +1284,7 @@ static void process_object_data_segment (dvbsub_func_t *dvbsub) {
   p += 7;
 
   start = sparse_array_get (&dvbsub->object_pos, object_id << 8);
-  stop  = sparse_array_get (&dvbsub->object_pos, (object_id << 8) | dvbsub->max_regions);
+  stop  = sparse_array_get (&dvbsub->object_pos, (object_id << 8) | dvbsub->region_num);
 
   for (; start < stop; start++) {
     uint32_t r = start->key & 255;
@@ -1311,7 +1353,7 @@ static void process_display_definition_segment(dvbsub_func_t *dvbsub)
 
 static void _hide_overlays (dvb_spu_decoder_t *this) {
   unsigned int i;
-  for (i = 0; i < this->dvbsub.max_regions; i++) {
+  for (i = 0; i < this->dvbsub.region_num; i++) {
     if (this->dvbsub.regions[i].osd)
       this->stream->osd_renderer->hide (this->dvbsub.regions[i].osd, 0);
   }
@@ -1379,17 +1421,17 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
 {
   unsigned int r;
   int display = 0, page_time_out;
-  int64_t dum;
+  int64_t dum, hide_vpts_1, hide_vpts_2;
   int dest_width = 0, dest_height, max_x = 0, max_y = 0;
 
-  this->stream->video_out->status(this->stream->video_out, NULL, &dest_width, &dest_height, &dum);
-  if ( !dest_width || !dest_height )
+  this->stream->video_out->status (this->stream->video_out, NULL, &dest_width, &dest_height, &dum);
+  if (!dest_width || !dest_height)
     return;
 
   /* render all regions onto the page */
 
-  for (r = 0; r < this->dvbsub.max_regions; r++) {
-    if (this->dvbsub.page.regions[r].is_visible) {
+  for (r = 0; r < this->dvbsub.region_num; r++) {
+    if (this->dvbsub.regions[r].flags & _REGION_FLAG_SHOW) {
       /* additional safety for broken HD streams without DDS ... */
       int x2 = this->dvbsub.page.regions[r].x + this->dvbsub.regions[r].width;
       int y2 = this->dvbsub.page.regions[r].y + this->dvbsub.regions[r].height;
@@ -1398,70 +1440,120 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
       display++;
     }
   }
-  if ( !display )
-    return;
 
-  for (r = 0; r < this->dvbsub.max_regions; r++) {
-    region_t *reg = &this->dvbsub.regions[r];
-    if (reg->img) {
-      if (this->dvbsub.page.regions[r].is_visible && !reg->empty) {
-        uint8_t *tmp = NULL;
+  if (display) {
+    uint32_t vo_caps = this->stream->video_out->get_capabilities (this->stream->video_out);
+
+    for (r = 0; r < this->dvbsub.region_num; r++) {
+      region_t *reg = &this->dvbsub.regions[r];
+
+      if ((reg->flags & (_REGION_FLAG_FILL | _REGION_FLAG_SHOW)) == _REGION_FLAG_SHOW) {
         const uint8_t *img = reg->img;
-        int img_width = reg->width;
+        /* region contains something */
+        if (img) {
+          uint8_t *tmp = NULL;
+          int img_width = reg->width;
 
-        update_osd( this, reg );
-        if (!reg->osd)
-          continue;
-        /* clear osd */
-        this->stream->osd_renderer->clear( reg->osd );
-        if (reg->width > dest_width && !(this->stream->video_out->get_capabilities(this->stream->video_out) & VO_CAP_CUSTOM_EXTENT_OVERLAY)) {
-          lprintf ("region %d downscaling width %d -> %d.\n", r, reg->width, dest_width);
-          tmp = malloc(dest_width*576);
-          if (tmp) {
-            downscale_region_image(reg, tmp, dest_width);
-            img = tmp;
-            img_width = dest_width;
+          update_osd (this, reg);
+          if (!reg->osd)
+            continue;
+          /* clear osd */
+          this->stream->osd_renderer->clear (reg->osd);
+          if ((reg->width > dest_width) && !(vo_caps & VO_CAP_CUSTOM_EXTENT_OVERLAY)) {
+            lprintf ("region %d downscaling width %d -> %d.\n", (int)this->dvbsub.region_ids[r], reg->width, dest_width);
+            tmp = malloc (dest_width * 576);
+            if (tmp) {
+              downscale_region_image (reg, tmp, dest_width);
+              img = tmp;
+              img_width = dest_width;
+            }
           }
-        }
-        {
-          clut_union_t *c = _clut_find (&this->dvbsub, reg->CLUT_id, 0);
-          uint32_t clut_offs = c - this->dvbsub.colours;
-          clut_union_t save[4];
+          {
+            clut_union_t *c = _clut_find (&this->dvbsub, reg->CLUT_id, 0);
+            uint32_t clut_offs = c - this->dvbsub.colours;
+            clut_union_t save[4];
 
-          memcpy (save, c, sizeof (save));
-          _X_SET_CLUT_CM (&c->u32, this->dvbsub.clut_cm[clut_offs >> 8]);
-          this->stream->osd_renderer->set_palette (reg->osd, &c->u32,
-            this->dvbsub.trans + clut_offs);
-          memcpy (c, save, sizeof (save));
-          lprintf ("region %d draw %d x %d.\n", r, img_width, reg->height);
-          this->stream->osd_renderer->draw_bitmap (reg->osd, img, 0, 0, img_width, reg->height, NULL);
+            memcpy (save, c, sizeof (save));
+            _X_SET_CLUT_CM (&c->u32, this->dvbsub.clut_cm[clut_offs >> 8]);
+            this->stream->osd_renderer->set_palette (reg->osd, &c->u32,
+              this->dvbsub.trans + clut_offs);
+            memcpy (c, save, sizeof (save));
+            lprintf ("region %d draw %d x %d.\n", (int)this->dvbsub.region_ids[r], img_width, reg->height);
+            this->stream->osd_renderer->draw_bitmap (reg->osd, img, 0, 0, img_width, reg->height, NULL);
+          }
+          free (tmp);
         }
-        free(tmp);
+      } else if (this->timeout && (reg->hide_vpts > this->vpts)) {
+        /* NOTE: we will respect stream provided hides when user timeout == 0.
+         * however, this will be often _very_ hectic. try to hold until user
+         * timeout or next show, whatever comes first. */
+        reg->hide_vpts = 0;
+        reg->flags |= _REGION_FLAG_VISIBLE;
+        reg->flags &= ~_REGION_FLAG_SHOW;
       }
     }
   }
 
   page_time_out = this->dvbsub.page.time_out;
   lprintf ("vpts %" PRId64 ", page_time_out %d.\n", this->vpts, page_time_out);
-  /* NOTE: i have seen only the value 65 here so far. either we got the wrong field there,
-   * or this means 6.5 seconds? */
-  if (page_time_out < 10)
-    page_time_out *= 10;
-  for (r = 0; r < this->dvbsub.max_regions; r++) {
+  /* NOTE: i have seen only the value 65 here so far. */
+  page_time_out *= 10;
+  hide_vpts_1 = this->vpts + (this->timeout ? this->timeout : page_time_out * 9000);
+  hide_vpts_2 = this->timeout ? this->vpts : INT64_MAX;
+
+  for (r = 0; r < this->dvbsub.region_num; r++) {
+    static const uint8_t _mode[16] = {
+        /* _REGION_FLAG_SHOW && !_REGION_FLAG_FILL && (!_REGION_FLAG_VISIBLE || _REGION_FLAG_CHANGED) */
+        [_REGION_FLAG_SHOW] = 1,
+        [_REGION_FLAG_SHOW | _REGION_FLAG_CHANGED] = 1,
+        [_REGION_FLAG_SHOW | _REGION_FLAG_CHANGED | _REGION_FLAG_VISIBLE] = 1,
+        /* _REGION_FLAG_VISIBLE && !_REGION_FLAG_SHOW */
+        [_REGION_FLAG_VISIBLE] = 2,
+        [_REGION_FLAG_VISIBLE | _REGION_FLAG_CHANGED] = 2,
+        [_REGION_FLAG_VISIBLE | _REGION_FLAG_FILL] = 2,
+        [_REGION_FLAG_VISIBLE | _REGION_FLAG_CHANGED | _REGION_FLAG_FILL] = 2,
+    };
     region_t *reg = &this->dvbsub.regions[r];
-    lprintf ("region %d%s%s%s%s.\n", r,
-      reg->osd ? " [osd]" : "", this->dvbsub.page.regions[r].is_visible ? " [visible]" : "",
-      reg->empty ? " [empty]" : "",
-      (this->dvbsub.page.regions[r].is_visible && reg->osd && !reg->empty) ? " [show]" : " [hide]");
-    if (this->dvbsub.page.regions[r].is_visible && reg->osd && !reg->empty ) {
-      if (max_x <= this->dvbsub.dds.width && max_y <= this->dvbsub.dds.height)
-        this->stream->osd_renderer->set_extent(reg->osd, this->dvbsub.dds.width, this->dvbsub.dds.height);
-      this->stream->osd_renderer->set_position( reg->osd, this->dvbsub.page.regions[r].x, this->dvbsub.page.regions[r].y );
-      this->stream->osd_renderer->show (reg->osd, this->vpts);
-      this->stream->osd_renderer->hide (reg->osd, this->vpts + page_time_out * 9000);
-    } else {
-      if (reg->osd)
-        this->stream->osd_renderer->hide (reg->osd, this->vpts);
+    uint32_t mode = _mode[reg->flags & 15];
+    switch (mode) {
+      case 1:
+        reg->flags |= _REGION_FLAG_VISIBLE;
+        reg->flags &= ~_REGION_FLAG_CHANGED;
+        reg->show_vpts = this->vpts;
+        reg->hide_vpts = hide_vpts_1;
+        if (reg->osd) {
+          if (max_x <= this->dvbsub.dds.width && max_y <= this->dvbsub.dds.height)
+            this->stream->osd_renderer->set_extent (reg->osd, this->dvbsub.dds.width, this->dvbsub.dds.height);
+          this->stream->osd_renderer->set_position (reg->osd, this->dvbsub.page.regions[r].x, this->dvbsub.page.regions[r].y);
+          this->stream->osd_renderer->show (reg->osd, this->vpts);
+          this->stream->osd_renderer->hide (reg->osd, hide_vpts_1);
+        }
+        xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
+          LOG_MODULE ": region %d%s%s%s show @ %" PRId64 " hide @ %" PRId64 ".\n",
+          (int)this->dvbsub.region_ids[r],
+          reg->osd ? " [osd]" : "",
+          reg->flags & _REGION_FLAG_SHOW ? " [visible]" : "",
+          reg->flags & _REGION_FLAG_FILL ? " [empty]" : "", this->vpts, hide_vpts_1);
+        break;
+      case 2:
+        reg->flags &= ~_REGION_FLAG_VISIBLE;
+        if (hide_vpts_2 > reg->hide_vpts) {
+          reg->hide_vpts = this->vpts;
+          if (reg->osd)
+            this->stream->osd_renderer->hide (reg->osd, this->vpts);
+          xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
+            LOG_MODULE ": region %d%s%s%s hide @ %" PRId64 ".\n", (int)this->dvbsub.region_ids[r],
+            reg->osd ? " [osd]" : "",
+            reg->flags & _REGION_FLAG_SHOW ? " [visible]" : "",
+            reg->flags & _REGION_FLAG_FILL ? " [empty]" : "", this->vpts);
+          break;
+        }
+        /* fall through */
+      default: ;
+        lprintf ("region %d%s%s%s.\n", (int)this->dvbsub.region_ids[r],
+          reg->osd ? " [osd]" : "",
+          reg->flags & _REGION_FLAG_SHOW ? " [visible]" : "",
+          reg->flags & _REGION_FLAG_FILL ? " [empty]" : "");
     }
   }
 }
@@ -1620,14 +1712,23 @@ static void spudec_dispose (spu_decoder_t * this_gen) {
   dvb_spu_decoder_t *this = (dvb_spu_decoder_t *) this_gen;
   unsigned int i;
 
+  this->stream->xine->config->unregister_callbacks (this->stream->xine->config, NULL, NULL, this, sizeof (*this));
+
   for (i = 0; i < MAX_REGIONS; i++) {
     _x_freep (&this->dvbsub.regions[i].img);
     if (this->dvbsub.regions[i].osd)
       this->stream->osd_renderer->free_object (this->dvbsub.regions[i].osd);
   }
   sparse_array_delete (&this->dvbsub.object_pos);
+  _region_deinit (&this->dvbsub);
   _clut_deinit (&this->dvbsub);
   free (this);
+}
+
+static void _spudvb_set_timeout (void *data, xine_cfg_entry_t *entry) {
+  dvb_spu_decoder_t *this = (dvb_spu_decoder_t *)data;
+
+  this->timeout = entry->num_value * 90000;
 }
 
 static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen, xine_stream_t * stream)
@@ -1665,6 +1766,15 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
   this->dvbsub.page.version = 0x3f;
 
   _clut_reset (&this->dvbsub);
+  _region_init (&this->dvbsub);
+
+  this->timeout = this->stream->xine->config->register_num (this->stream->xine->config,
+    "subtitles.separate.timeout", 4,
+    _("default duration of subtitle display in seconds"),
+    _("Some subtitle formats do not explicitly give a duration for each subtitle. "
+      "For these, you can set a default duration here. Setting to zero will result "
+      "in the subtitle being shown until the next one takes over."),
+    20, _spudvb_set_timeout, this) * 90000;
 
   return &this->spu_decoder;
 }
