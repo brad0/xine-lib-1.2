@@ -1768,27 +1768,37 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
   _clut_reset (&this->dvbsub);
   _region_init (&this->dvbsub);
 
+  /* since this already is registered inside class init, we just need
+   * to add the callback here. */
   this->timeout = this->stream->xine->config->register_num (this->stream->xine->config,
     "subtitles.separate.timeout", 4,
-    _("default duration of subtitle display in seconds"),
-    _("Some subtitle formats do not explicitly give a duration for each subtitle. "
-      "For these, you can set a default duration here. Setting to zero will result "
-      "in the subtitle being shown until the next one takes over."),
-    20, _spudvb_set_timeout, this) * 90000;
+    NULL, NULL, 20, _spudvb_set_timeout, this) * 90000;
 
   return &this->spu_decoder;
 }
 
-static void *init_spu_decoder_plugin (xine_t * xine, const void *data)
-{
-  (void)xine;
-  (void)data;
+static void *init_spu_decoder_plugin (xine_t * xine, const void *data) {
   static const spu_decoder_class_t decode_dvb_spu_class = {
     .open_plugin = dvb_spu_class_open_plugin,
     .identifier  = "spudvb",
     .description = N_("DVB subtitle decoder plugin"),
     .dispose = NULL,
   };
+
+  (void)data;
+
+  /* registering inside class init and with data != NULL tells configfile.c
+   * that there will be a change callback. this makes the entry always
+   * visible (even with this plugin not loaded), and it prevents the wrong and
+   * annoying "need a restart" message in the application. */
+  xine->config->register_num (xine->config,
+    "subtitles.separate.timeout", 4,
+    _("default duration of subtitle display in seconds"),
+    _("Some subtitle formats do not explicitly give a duration for each subtitle. "
+      "For these, you can set a default duration here. Setting to zero will result "
+      "in the subtitle being shown until the next one takes over."),
+    20, NULL, (void *)1);
+
   return (void *)&decode_dvb_spu_class;
 }
 
