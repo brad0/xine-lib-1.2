@@ -295,6 +295,7 @@ typedef struct {
   uint16_t              id;
   uint8_t               time_out;
   uint8_t               version:6, state:2;
+  int                   max_hold_vpts;
   struct {
     uint16_t            x, y;
   }                     regions[MAX_REGIONS];
@@ -376,6 +377,7 @@ typedef struct dvb_spu_decoder_s {
   unsigned int          pes_pkt_size;
 
   int                   timeout;
+  int                   longest_hold_vpts;
   int64_t               vpts;
 
   dvbsub_func_t         dvbsub;
@@ -1507,9 +1509,9 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
   page_time_out = this->dvbsub.page.time_out;
   lprintf ("vpts %" PRId64 ", page_time_out %d.\n", this->vpts, page_time_out);
   /* NOTE: i have seen only the value 65 here so far. */
-  page_time_out *= 10;
-  hide_vpts_1 = this->vpts + (this->timeout ? this->timeout : page_time_out * 9000);
-  hide_vpts_2 = this->timeout ? this->vpts : INT64_MAX;
+  page_time_out *= 90000;
+  hide_vpts_1 = this->vpts + (this->timeout ? this->longest_hold_vpts : page_time_out);
+  hide_vpts_2 = this->vpts + this->timeout;
 
   for (r = 0; r < this->dvbsub.region_num; r++) {
     static const uint8_t _mode[16] = {
@@ -1530,7 +1532,7 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
         reg->flags |= _REGION_FLAG_VISIBLE;
         reg->flags &= ~_REGION_FLAG_CHANGED;
         reg->show_vpts = this->vpts;
-        reg->hide_vpts = hide_vpts_1;
+        reg->hide_vpts = hide_vpts_2;
         reg->stream_hide_vpts = 0;
         if (reg->osd) {
           if (max_x <= this->dvbsub.dds.width && max_y <= this->dvbsub.dds.height)
@@ -1549,18 +1551,24 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
       case 2:
         reg->flags &= ~_REGION_FLAG_VISIBLE;
         reg->stream_hide_vpts = this->vpts;
-        if (hide_vpts_2 > reg->hide_vpts) {
-          reg->hide_vpts = this->vpts;
+        {
+          int d = reg->stream_hide_vpts - reg->show_vpts;
+          if (d > this->longest_hold_vpts) {
+            this->longest_hold_vpts = d;
+            if (this->longest_hold_vpts > page_time_out)
+              this->longest_hold_vpts = page_time_out;
+          }
+          if (reg->hide_vpts < this->vpts)
+            reg->hide_vpts = this->vpts;
           if (reg->osd)
-            this->stream->osd_renderer->hide (reg->osd, this->vpts);
+            this->stream->osd_renderer->hide (reg->osd, reg->hide_vpts);
           xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
             LOG_MODULE ": region %d%s%s%s hide @ %" PRId64 ".\n", (int)this->dvbsub.region_ids[r],
             reg->osd ? " [osd]" : "",
             reg->flags & _REGION_FLAG_SHOW ? " [visible]" : "",
-            reg->flags & _REGION_FLAG_FILL ? " [empty]" : "", this->vpts);
-          break;
+            reg->flags & _REGION_FLAG_FILL ? " [empty]" : "", reg->hide_vpts);
         }
-        /* fall through */
+        break;
       default: ;
         lprintf ("region %d%s%s%s.\n", (int)this->dvbsub.region_ids[r],
           reg->osd ? " [osd]" : "",
@@ -1712,6 +1720,8 @@ static void spudec_reset (spu_decoder_t * this_gen)
   sparse_array_clear (&this->dvbsub.object_pos);
 
   this->pes_pkt_wrptr = this->pes_pkt;
+
+  this->longest_hold_vpts = this->timeout;
 }
 
 static void spudec_discontinuity (spu_decoder_t * this_gen)
@@ -1782,6 +1792,7 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
 
   /* since this already is registered inside class init, we just need
    * to add the callback here. */
+  this->longest_hold_vpts =
   this->timeout = this->stream->xine->config->register_num (this->stream->xine->config,
     "subtitles.separate.timeout", 4,
     NULL, NULL, 20, _spudvb_set_timeout, this) * 90000;
