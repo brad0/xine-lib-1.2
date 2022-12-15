@@ -312,6 +312,7 @@ typedef struct {
   uint16_t              width, height;
   int64_t               show_vpts;
   int64_t               hide_vpts;
+  int64_t               stream_hide_vpts;
   unsigned char        *img;
   osd_object_t         *osd;
 } region_t;
@@ -1483,16 +1484,25 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
           }
           free (tmp);
         }
-      } else if (this->timeout && (reg->hide_vpts > this->vpts)) {
-        /* NOTE: we will respect stream provided hides when user timeout == 0.
-         * however, this will be often _very_ hectic. try to hold until user
-         * timeout or next show, whatever comes first. */
+      } else if (this->timeout
+        && (reg->hide_vpts > this->vpts)
+        && (reg->stream_hide_vpts - 3600 < this->vpts)) {
         reg->hide_vpts = 0;
         reg->flags |= _REGION_FLAG_VISIBLE;
         reg->flags &= ~_REGION_FLAG_SHOW;
       }
     }
   }
+
+  /** f***ing complex timing rule:
+   *  1. When user_timeout == 0, do exactly what the stream says.
+   *     This often leads to _very_ hectic flicker. There will be gaps between
+   *     parts of the same sentece, and short texts will disappear right when
+   *     viewer starts reading them.
+   *  2. When user_timeout > 0, use stream hide time or user timeout, whatever
+   *     is later. When new regions appear, hide all earlier regions whose
+   *     stream hide time has roughly expired. This will close gaps, and it
+   *     will still allow stream intended overlaps. */
 
   page_time_out = this->dvbsub.page.time_out;
   lprintf ("vpts %" PRId64 ", page_time_out %d.\n", this->vpts, page_time_out);
@@ -1521,6 +1531,7 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
         reg->flags &= ~_REGION_FLAG_CHANGED;
         reg->show_vpts = this->vpts;
         reg->hide_vpts = hide_vpts_1;
+        reg->stream_hide_vpts = 0;
         if (reg->osd) {
           if (max_x <= this->dvbsub.dds.width && max_y <= this->dvbsub.dds.height)
             this->stream->osd_renderer->set_extent (reg->osd, this->dvbsub.dds.width, this->dvbsub.dds.height);
@@ -1537,6 +1548,7 @@ static void draw_subtitles (dvb_spu_decoder_t * this)
         break;
       case 2:
         reg->flags &= ~_REGION_FLAG_VISIBLE;
+        reg->stream_hide_vpts = this->vpts;
         if (hide_vpts_2 > reg->hide_vpts) {
           reg->hide_vpts = this->vpts;
           if (reg->osd)
