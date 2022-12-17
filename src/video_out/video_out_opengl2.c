@@ -84,6 +84,7 @@ typedef enum {
   OGL2_cscs_NONE = 0,
   OGL2_cscs_yuv420,
   OGL2_cscs_yuv420j,
+  OGL2_cscs_yuv420j16,
   OGL2_cscs_nv12,
   OGL2_cscs_yuv422,
   OGL2_cscs_LAST
@@ -180,9 +181,10 @@ typedef struct {
   opengl2_overlay_t  overlays[XINE_VORAW_MAX_OVL];
 
   float              csc_matrix[3 * 4];
+  float              join16[2];
+  int                input_bits;
   int                color_standard;
   int                update_csc;
-  int                input_scale;
   int                saturation;
   int                contrast;
   int                brightness;
@@ -487,6 +489,27 @@ static const char yuv420j_frag[] =
 "    gl_FragColor = rgb;\n"
 "}\n";
 
+static const opengl2_shader_arg_name_t yuv420j16_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "tex_U_V", "join16", ""};
+static const char yuv420j16_frag[] =
+"uniform sampler2D texY, tex_U_V;\n"
+"uniform vec4 r_coefs, g_coefs, b_coefs;\n"
+"uniform vec2 join16;\n"
+"void main(void) {\n"
+"    vec4 rgb;\n"
+"    vec4 yuv;\n"
+"    vec2 coord_y = gl_TexCoord[0].xy;\n"
+"    vec2 coord_u_v = coord_y * vec2 (1.0, 0.5);\n"
+"    yuv.r = dot (texture2D (texY, coord_y).r$, join16);\n"
+"    yuv.g = dot (texture2D (tex_U_V, coord_u_v).r$, join16);\n"
+"    yuv.b = dot (texture2D (tex_U_V, coord_u_v + vec2 (0.0, 0.5)).r$, join16);\n"
+"    yuv.a = 1.0;\n"
+"    rgb.r = dot (yuv, r_coefs);\n"
+"    rgb.g = dot (yuv, g_coefs);\n"
+"    rgb.b = dot (yuv, b_coefs);\n"
+"    rgb.a = 1.0;\n"
+"    gl_FragColor = rgb;\n"
+"}\n";
+
 static const opengl2_shader_arg_name_t nv12_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "texUV", ""};
 static const char nv12_frag[] =
 "uniform sampler2D texY, texUV;\n"
@@ -632,7 +655,7 @@ static void _config_texture(GLenum target, GLuint texture, GLsizei width, GLsize
 static int opengl2_check_textures_size (opengl2_driver_t *this_gen, int w, int h, int bytes_per_pixel) {
   opengl2_driver_t *this = this_gen;
   opengl2_yuvtex_t *ytex = &this->yuvtex;
-  int realw = w, uvh, i, type;
+  int realw = w, uvh, i;
 
   w = (w + 15) & ~15;
   /* usually no change. */
@@ -665,13 +688,28 @@ static int opengl2_check_textures_size (opengl2_driver_t *this_gen, int w, int h
     return 0;
 
   uvh = (h + 1) >> 1;
-  type = (bytes_per_pixel <= 1) ? GL_UNSIGNED_BYTE : GL_UNSIGNED_SHORT;
-  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_y],   w,      h,       this->fmt_1p, type, GL_NEAREST);
-  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u_v], w >> 1, uvh * 2, this->fmt_1p, type, GL_NEAREST);
-  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u],   w >> 1, uvh,     this->fmt_1p, type, GL_NEAREST);
-  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_v],   w >> 1, uvh,     this->fmt_1p, type, GL_NEAREST);
-  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_yuv], w,      h,       this->fmt_2p, type, GL_NEAREST);
-  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_uv],  w >> 1, uvh,     this->fmt_2p, type, GL_NEAREST);
+  if (bytes_per_pixel <= 1) {
+    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_y],   w,      h,       this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u_v], w >> 1, uvh * 2, this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u],   w >> 1, uvh,     this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_v],   w >> 1, uvh,     this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
+  } else {
+    /* TJ. Ums Verrecke net...
+     * I'm sorry.
+     * Not even under death threat...
+     * After hours of trying GL_UNSIGNED_SHORT, GL_LUMINANCE16, GL_R16UI etc, I can tell:
+     * 16bit texture upload is widely unsupported.
+     * The closest thing working is extracting the high bytes.
+     * This extends 10bit deep color to massive 2 bits :-/
+     * And not even this is portable to all of my drivers.
+     * Lets try and upload as pairs of 8bit, and rejoin later in the shader. */
+    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_y],   w,      h,       this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u_v], w >> 1, uvh * 2, this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u],   w >> 1, uvh,     this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_v],   w >> 1, uvh,     this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+  }
+  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_yuv], w,      h,       this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_uv],  w >> 1, uvh,     this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
 
   if (this->hw) {
     for (i = 0; i < 3; i++) {
@@ -845,32 +883,28 @@ static int opengl2_redraw_needed( vo_driver_t *this_gen )
 
 
 
-static void opengl2_update_csc_matrix (opengl2_driver_t *that, opengl2_frame_t *frame, int input_scale ) {
+static void opengl2_update_csc_matrix (opengl2_driver_t *that, opengl2_frame_t *frame, int bits) {
   int color_standard;
 
   color_standard = cm_from_frame (&frame->vo_frame);
 
-  if ( that->update_csc || that->color_standard != color_standard || that->input_scale != input_scale) {
+  if ( that->update_csc || that->color_standard != color_standard || that->input_bits != bits) {
+    const union {uint32_t w; uint8_t little;} endian_is = {1};
     float hue = (float)that->hue * M_PI / 128.0;
     float saturation = (float)that->saturation / 128.0;
     float contrast = (float)that->contrast / 128.0;
     float brightness = that->brightness;
 
-    cm_fill_matrix(that->csc_matrix, color_standard, hue, saturation, contrast, brightness);
+    cm_fill_matrix (that->csc_matrix, color_standard, hue, saturation, contrast, brightness);
+    that->join16[endian_is.little] = 1u << (16 - bits);
+    that->join16[1 - endian_is.little] = that->join16[endian_is.little] / 256.0;
 
-    /* "upconvert" padded 9...15 bpp to 16bpp by scaling conversion matrix */
-    if (input_scale != 1) {
-      int i;
-      for (i = 0; i < 11; i++)
-        if (i != 3 && i != 7)
-          that->csc_matrix[i] = that->csc_matrix[i] * (float)input_scale;
-    }
     that->color_standard = color_standard;
+    that->input_bits = bits;
     that->update_csc = 0;
-    that->input_scale = input_scale;
 
-    xprintf (that->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": b %d c %d s %d h %d [%s]\n",
-      that->brightness, that->contrast, that->saturation, that->hue, cm_names[color_standard]);
+    xprintf (that->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": b %d c %d s %d h %d [%dbit %s]\n",
+      that->brightness, that->contrast, that->saturation, that->hue, bits, cm_names[color_standard]);
   }
 }
 
@@ -1305,18 +1339,21 @@ static void opengl2_draw_video_bilinear (opengl2_driver_t *that, const opengl2_d
   glEnd ();
 }
 
-static void _upload_texture(GLenum target, GLuint tex, GLenum format, GLenum type,
-                            void *data, unsigned pitch, GLuint bpp, GLuint height, GLuint pbo)
-{
+static void _upload_texture (GLenum target, GLuint tex, GLenum format, GLenum type,
+  const void *data, unsigned pitch, GLuint bpp, GLuint height, GLuint pbo) {
   GLenum pbo_target = (target == GL_TEXTURE_2D ? GL_PIXEL_UNPACK_BUFFER : GL_PIXEL_UNPACK_BUFFER_ARB);
-  void *mem;
-  glBindBuffer (pbo_target, pbo);
-  glBindTexture (target, tex);
-  mem = glMapBuffer (pbo_target, GL_WRITE_ONLY);
-  xine_fast_memcpy (mem, data, pitch * height);
-  glUnmapBuffer (pbo_target);
-  glTexSubImage2D (target, 0, 0, 0, pitch / bpp, height, format, type, 0);
-  glBindBuffer (pbo_target, 0);
+
+  {
+    void *mem;
+    /* glPixelTransferi (GL_UNPACK_SWAP_BYTES, GL_TRUE); */
+    glBindBuffer (pbo_target, pbo);
+    glBindTexture (target, tex);
+    mem = glMapBuffer (pbo_target, GL_WRITE_ONLY);
+    xine_fast_memcpy (mem, data, pitch * height);
+    glUnmapBuffer (pbo_target);
+    glTexSubImage2D (target, 0, 0, 0, pitch / bpp, height, format, type, NULL);
+    glBindBuffer (pbo_target, 0);
+  }
 }
 
 static GLuint opengl2_use_csc (opengl2_driver_t *that, opengl2_csc_shader_t what) {
@@ -1353,7 +1390,7 @@ static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
     return;
   }
 
-  opengl2_update_csc_matrix( that, frame, bits > 8 ? ((1<<(16-bits))) : 1 );
+  opengl2_update_csc_matrix (that, frame, bits);
 
   glBindFramebuffer( GL_FRAMEBUFFER, that->fbo );
 
@@ -1366,31 +1403,38 @@ static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
       glBindTexture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_HW0 + tex]);
     }
   }
-  else if (frame->format == XINE_IMGFMT_YV12 ||
-           frame->format == XINE_IMGFMT_YV12_DEEP) {
-    int type = (frame->format == XINE_IMGFMT_YV12) ? GL_UNSIGNED_BYTE : GL_UNSIGNED_SHORT;
+  else if (frame->format == XINE_IMGFMT_YV12) {
     uvh = (frame->height + 1) >> 1;
     sw_format = XINE_IMGFMT_YV12;
     if ((frame->vo_frame.pitches[1] == frame->vo_frame.pitches[2])
       && (frame->vo_frame.base[1] + frame->vo_frame.pitches[1] * uvh == frame->vo_frame.base[2])) {
       glActiveTexture (GL_TEXTURE0);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_y], that->fmt_1p, type,
+      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
         frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, that->videoPBO);
       glActiveTexture (GL_TEXTURE1);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_u_v], that->fmt_1p, type,
+      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_u_v], that->fmt_1p, GL_UNSIGNED_BYTE,
         frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, that->videoPBO);
     } else {
       glActiveTexture (GL_TEXTURE0);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_y], that->fmt_1p, type,
+      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
         frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, that->videoPBO);
       glActiveTexture (GL_TEXTURE1);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_u], that->fmt_1p, type,
+      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_u], that->fmt_1p, GL_UNSIGNED_BYTE,
         frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh, that->videoPBO);
       glActiveTexture (GL_TEXTURE2);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_v], that->fmt_1p, type,
+      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_v], that->fmt_1p, GL_UNSIGNED_BYTE,
         frame->vo_frame.base[2], frame->vo_frame.pitches[2], bpp, uvh, that->videoPBO);
       uvh = 0;
     }
+  }
+  else if (frame->format == XINE_IMGFMT_YV12_DEEP) {
+    uvh = (frame->height + 1) >> 1;
+    glActiveTexture (GL_TEXTURE0);
+    _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_y], that->fmt_2p, GL_UNSIGNED_BYTE,
+      frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, that->videoPBO);
+    glActiveTexture (GL_TEXTURE1);
+    _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_u_v], that->fmt_2p, GL_UNSIGNED_BYTE,
+      frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, that->videoPBO);
   }
   else if (frame->format == XINE_IMGFMT_NV12) {
 
@@ -1423,6 +1467,11 @@ static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
       glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[4], 1);
       glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[5], 2);
     }
+  } else if (sw_format == XINE_IMGFMT_YV12_DEEP) {
+    opengl2_use_csc (that, OGL2_cscs_yuv420j16);
+    glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[3], 0);
+    glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[4], 1);
+    glUniform2f (that->csc_shaders[OGL2_cscs_yuv420j16].args[5], that->join16[0], that->join16[1]);
   } else if (sw_format == XINE_IMGFMT_NV12) {
     opengl2_use_csc (that, OGL2_cscs_nv12);
     glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[3], 0);
@@ -2050,6 +2099,15 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
           break;
         if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420j], yuv420j_frag, "yuv420j_frag", yuv420j_args))
           break;
+        memcpy (buf, yuv420j16_frag, sizeof (yuv420j16_frag));
+        u = strchr (yuv420j16_frag, '$') - yuv420j16_frag;
+        buf[u] = p2_swizzle;
+        u = strchr (yuv420j16_frag + u + 1, '$') - yuv420j16_frag;
+        buf[u] = p2_swizzle;
+        u = strchr (yuv420j16_frag + u + 1, '$') - yuv420j16_frag;
+        buf[u] = p2_swizzle;
+        if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420j16], buf, "yuv420j16_frag", yuv420j16_args))
+          break;
         memcpy (buf, nv12_frag, sizeof (nv12_frag));
         /* gcc sees these "u" really are compile time constants :-)) */
         u = strchr (nv12_frag, '$') - nv12_frag;
@@ -2223,5 +2281,4 @@ const plugin_info_t xine_plugin_info[] EXPORTED = {
   { PLUGIN_VIDEO_OUT, 22, "opengl2", XINE_VERSION_CODE, &vo_info_opengl2_wl, opengl2_init_class_wl },
   { PLUGIN_NONE, 0, NULL, 0, NULL, NULL }
 };
-
 
