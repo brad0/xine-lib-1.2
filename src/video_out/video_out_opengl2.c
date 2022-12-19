@@ -70,7 +70,6 @@ typedef struct {
   int       ovl_w, ovl_h;
   int       ovl_x, ovl_y;
   
-  GLuint    tex;
   int       tex_w, tex_h;
   
   int       unscaled;
@@ -110,16 +109,33 @@ typedef enum {
   OGL2_TEX_v,
   OGL2_TEX_yuv,
   OGL2_TEX_uv,
-
   OGL2_TEX_HW0,
   OGL2_TEX_HW1,
   OGL2_TEX_HW2,
 
+  OGL2_TEX_CUBIC_TEMP,
+  OGL2_TEX_CUBIC_LUT,
+
   OGL2_TEX_LAST
 } opengl2_tex_t;
 
+static const char _ogl2_tex_names[OGL2_TEX_LAST][12] = {
+  [OGL2_TEX_VIDEO_0]    = "VIDEO_0",
+  [OGL2_TEX_VIDEO_1]    = "VIDEO_1",
+  [OGL2_TEX_y]          = "y",
+  [OGL2_TEX_u_v]        = "u_v",
+  [OGL2_TEX_u]          = "u",
+  [OGL2_TEX_v]          = "v",
+  [OGL2_TEX_yuv]        = "yuv",
+  [OGL2_TEX_uv]         = "uv",
+  [OGL2_TEX_HW0]        = "HW0",
+  [OGL2_TEX_HW1]        = "HW1",
+  [OGL2_TEX_HW2]        = "HW2",
+  [OGL2_TEX_CUBIC_TEMP] = "cubic_temp",
+  [OGL2_TEX_CUBIC_LUT]  = "cubic_lut"
+};
+
 typedef struct {
-  GLuint tex[OGL2_TEX_LAST];
   int width;
   int height;
   int bytes_per_pixel;
@@ -167,9 +183,14 @@ typedef struct {
   opengl2_program_t  csc_shaders[OGL2_cscs_LAST];
   opengl2_csc_shader_t last_csc_shader;
 
+  GLuint             tex[OGL2_TEX_LAST];
+  GLuint             overlay_tex[XINE_VORAW_MAX_OVL + 1];
+
   opengl2_yuvtex_t   yuvtex;
-  GLuint             videoPBO;
-  GLuint             overlayPBO;
+  uint32_t           vPBOindex;
+#define OGL2_NUM_VIDEO_PBO 2
+#define OGL2_OVERLAY_PBO OGL2_NUM_VIDEO_PBO + 1
+  GLuint             PBO[OGL2_NUM_VIDEO_PBO + 2];
   GLuint             fbo;
   int                last_gui_width;
   int                last_gui_height;
@@ -200,8 +221,6 @@ typedef struct {
 
   struct {
     opengl2_program_t pass1_program, pass2_program;
-    GLuint            lut_texture;
-    GLuint            pass1_texture;
     GLuint            fbo;
     int               pass1_tex_w, pass1_tex_h;
     int               mode_changed, mode_changing, mode1;
@@ -326,6 +345,183 @@ static void opengl2_accel_lock (vo_frame_t *frame, int lock) {
   (void)lock;
 }
 
+static GLint _opengl2_next_videoPBO (opengl2_driver_t *this) {
+  this->vPBOindex = (this->vPBOindex + 1) & (OGL2_NUM_VIDEO_PBO - 1);
+  return this->PBO[this->vPBOindex];
+}
+
+static const char *_ogl2_fmt2str (uint32_t v) {
+  static const struct {
+    uint32_t v;
+    char name[16];
+  } list[] = {
+    {0x1900, "INDEX"},
+    {0x1903, "RED"},
+    {0x1904, "GREEN"},
+    {0x1905, "GL_BLUE"},
+    {0x1906, "ALPHA"},
+    {0x1907, "RGB"},
+    {0x1908, "RGBA"},
+    {0x1909, "LUMA"},
+    {0x190A, "LUMA_ALPHA"},
+    {0x2A10, "R3_G3_B2"},
+    {0x803B, "ALPHA4"},
+    {0x803C, "ALPHA8"},
+    {0x803D, "ALPHA12"},
+    {0x803E, "ALPHA16"},
+    {0x803F, "LUMA4"},
+    {0x8040, "LUMA8"},
+    {0x8041, "LUMA12"},
+    {0x8042, "LUMA16"},
+    {0x8043, "LUMA4_ALPHA4"},
+    {0x8044, "LUMA6_ALPHA2"},
+    {0x8045, "LUMA8_ALPHA8"},
+    {0x8046, "LUMA12_ALPHA4"},
+    {0x8047, "LUMA12_ALPHA12"},
+    {0x8048, "LUMA16_ALPHA16"},
+    {0x8049, "INTENSITY"},
+    {0x804A, "INTENSITY4"},
+    {0x804B, "INTENSITY8"},
+    {0x804C, "INTENSITY12"},
+    {0x804D, "INTENSITY16"},
+    {0x804F, "RGB4"},
+    {0x8050, "RGB5"},
+    {0x8051, "RGB8"},
+    {0x8052, "RGB10"},
+    {0x8053, "RGB12"},
+    {0x8054, "RGB16"},
+    {0x8055, "RGBA2"},
+    {0x8056, "RGBA4"},
+    {0x8057, "RGB5_A1"},
+    {0x8058, "RGBA8"},
+    {0x8059, "RGB10_A2"},
+    {0x805A, "RGBA12"},
+    {0x805B, "RGBA16"},
+    {0x80E0, "BGR"},
+    {0x80E1, "BGRA"},
+    {0x8227, "RG"},
+    {0x8228, "RG_INT"},
+    {0x8229, "R8"},
+    {0x822A, "R16"},
+    {0x822B, "RG8"},
+    {0x822C, "RG16"},
+    {0x822D, "R16F"},
+    {0x822E, "R32F"},
+    {0x822F, "RG16F"},
+    {0x8230, "RG32F"},
+    {0x8231, "R8I"},
+    {0x8232, "R8UI"},
+    {0x8233, "R16I"},
+    {0x8234, "R16UI"},
+    {0x8235, "R32I"},
+    {0x8236, "R32UI"},
+    {0x8237, "RG8I"},
+    {0x8238, "RG8UI"},
+    {0x8239, "RG16I"},
+    {0x823A, "RG16UI"},
+    {0x823B, "RG32I"},
+    {0x823C, "RG32UI"},
+    {0x8814, "RGBA32F"},
+    {0x8815, "RGB32F"},
+    {0x881A, "RGBA16F"},
+    {0x881B, "RGB16F"},
+    {0x8D70, "RGBA32UI"},
+    {0x8D71, "RGB32UI"},
+    {0x8D76, "RGBA16UI"},
+    {0x8D77, "RGB16UI"},
+    {0x8D7C, "RGBA8UI"},
+    {0x8D7D, "RGB8UI"},
+    {0x8D82, "RGBA32I"},
+    {0x8D83, "RGB32I"},
+    {0x8D88, "RGBA16I"},
+    {0x8D89, "RGB16I"},
+    {0x8D8E, "RGBA8I"},
+    {0x8D8F, "RGB8I"},
+    {0x8D94, "RED_INT"},
+    {0x8D95, "GREEN_INT"},
+    {0x8D96, "BLUE_INT"},
+    {0x8D98, "RGB_INT"},
+    {0x8D99, "RGBA_INT"},
+    {0x8D9A, "BGR_INT"},
+    {0x8D9B, "BGRA_INT"},
+  };
+  uint32_t b = 0, e = sizeof (list) / sizeof (list[0]);
+
+  do {
+    uint32_t m = (b + e) >> 1;
+
+    if (v < list[m].v)
+      e = m;
+    else if (v > list[m].v)
+      b = m + 1;
+    else
+      return list[m].name;
+  } while (b != e);
+  return "";
+}
+
+static void _ogl2_str2hex (char **q, uint32_t v) {
+  static const char tab_hex[16] = "0123456789abcdef";
+  char *d = *q;
+  uint32_t n = 8;
+
+  while ((n > 1) && !(v & 0xf0000000))
+    v <<= 4, n--;
+  while (n > 0) {
+    *d++ = tab_hex[v >> 28];
+    v <<= 4, n--;
+  }
+  *q = d;
+}
+
+static void _ogl2_dump_tex_fmts (opengl2_driver_t *this) {
+  char buf[2048], *q = buf;
+  const char *p;
+  uint32_t u, l;
+  GLint res[OGL2_TEX_LAST + 1];
+
+  if (this->xine->verbosity < XINE_VERBOSITY_DEBUG)
+    return;
+
+  glActiveTexture (GL_TEXTURE0);
+  for (u = 0; u < OGL2_TEX_LAST; u++) {
+    res[u] = 0;
+    if (this->tex[u]) {
+      glBindTexture (GL_TEXTURE_RECTANGLE_ARB, this->tex[u]);
+      glGetTexLevelParameteriv (GL_TEXTURE_RECTANGLE_ARB, 0, GL_TEXTURE_INTERNAL_FORMAT, res + u);
+    }
+  }
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, 0);
+  glFlush ();
+
+  p = LOG_MODULE ": internal texture formats:\n  ";
+  l = strlen (p);
+  memcpy (q, p, l);
+  q += l;
+
+  res[OGL2_TEX_LAST] = res[OGL2_TEX_LAST - 1] + 1;
+  for (u = 0; u < OGL2_TEX_LAST; u++) {
+    p = _ogl2_tex_names[u]; l = strlen (p); memcpy (q, p, l); q += l;
+    if (res[u] == res[u + 1]) {
+      memcpy (q, ", ", 2); q += 2;
+    } else {
+      const char *name = _ogl2_fmt2str (res[u]);
+
+      memcpy (q, ": 0x", 4); q += 4;
+      _ogl2_str2hex (&q, res[u]);
+      if (name[0]) {
+        memcpy (q, " (", 2); q += 2;
+        l = strlen (name); memcpy (q, name, l); q += l;
+        *q++ = ')';
+      }
+      memcpy (q, "\n  ", 3); q += 3;
+    }
+  }
+  q -= 2;
+  q[0] = 0;
+  xprintf (this->xine, XINE_VERBOSITY_DEBUG, "%s", buf);
+}
+
 typedef char opengl2_shader_arg_name_t[8];
 
 static const opengl2_shader_arg_name_t bicubic_pass1_args[] = {"ARB", "tex", "lut", "spline", ""};
@@ -411,15 +607,15 @@ static int create_lut_texture( opengl2_driver_t *that )
     }
   }
 
-  that->bicubic.lut_texture = 0;
-  glGenTextures (1, &that->bicubic.lut_texture);
-  if (!that->bicubic.lut_texture) {
-    free( lut );
+  that->tex[OGL2_TEX_CUBIC_LUT] = 0;
+  glGenTextures (1, &that->tex[OGL2_TEX_CUBIC_LUT]);
+  if (!that->tex[OGL2_TEX_CUBIC_LUT]) {
+    free (lut);
     return 0;
   }
   that->bicubic.flags &= ~OGL2_BC_LUT;
 
-  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->bicubic.lut_texture);
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->tex[OGL2_TEX_CUBIC_LUT]);
   glTexParameteri( GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
   glTexParameteri( GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
   glTexParameteri( GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
@@ -652,29 +848,44 @@ static void _config_texture(GLenum target, GLuint texture, GLsizei width, GLsize
   }
 }
 
-static int opengl2_check_textures_size (opengl2_driver_t *this_gen, int w, int h, int bytes_per_pixel) {
+#define _OGL2_STATE_OK 1
+#define _OGL2_STATE_CHANGED 2
+
+static uint32_t opengl2_check_textures_size (opengl2_driver_t *this_gen, int w, int h, int bits) {
   opengl2_driver_t *this = this_gen;
   opengl2_yuvtex_t *ytex = &this->yuvtex;
-  int realw = w, uvh, i;
+  int bytes_per_pixel = (bits + 7) >> 3;
+  int realw = w, uvh;
 
   w = (w + 15) & ~15;
   /* usually no change. */
   if (!((w ^ ytex->width) | (h ^ ytex->height) | (bytes_per_pixel ^ ytex->bytes_per_pixel)))
-    return 1;
+    return _OGL2_STATE_OK;
   ytex->relw = (float)realw / (float)w;
   ytex->yuy2_mul = w >> 1;
   ytex->yuy2_div = 1.0 / ytex->yuy2_mul;
   ytex->bytes_per_pixel = bytes_per_pixel;
 
-  glDeleteTextures (OGL2_TEX_LAST, ytex->tex);
+  /* changing size most likely invalidates cubic scale temp as well.
+   * reduce gpu memory fragmentation and free that as well here. */
+  glDeleteTextures (OGL2_TEX_CUBIC_TEMP + 1, this->tex);
+  this->tex[OGL2_TEX_CUBIC_TEMP] = 0;
+  this->bicubic.pass1_tex_w = this->bicubic.pass1_tex_h = 0;
 
   xprintf (this->xine, XINE_VERBOSITY_DEBUG,
-    LOG_MODULE ": textures %dx%d %d bpp.\n", w, h, bytes_per_pixel);
+    LOG_MODULE ": textures %dbit %dx%d.\n", bits, w, h);
 
-  if ( !this->videoPBO ) {
-    glGenBuffers( 1, &this->videoPBO );
-    if ( !this->videoPBO )
-      return 0;
+  if (!this->PBO[0]) {
+    uint32_t i;
+
+    glGenBuffers (sizeof (this->PBO) / sizeof (this->PBO[0]), this->PBO);
+    for (i = 0; i < sizeof (this->PBO) / sizeof (this->PBO[0]); i++) {
+      if (!this->PBO[i]) {
+        xprintf (this->xine, XINE_VERBOSITY_LOG,
+          LOG_MODULE ": falied to create pixel buffer objects.\n");
+        return 0;
+      }
+    }
   }
 
   if ( !this->fbo ) {
@@ -683,16 +894,19 @@ static int opengl2_check_textures_size (opengl2_driver_t *this_gen, int w, int h
       return 0;
   }
 
-  glGenTextures (OGL2_TEX_LAST, ytex->tex);
-  if (!ytex->tex[OGL2_TEX_VIDEO_0] || !ytex->tex[OGL2_TEX_VIDEO_1])
+  glGenTextures (OGL2_TEX_CUBIC_TEMP, this->tex);
+  if (!this->tex[OGL2_TEX_VIDEO_0] || !this->tex[OGL2_TEX_VIDEO_1]) {
+    xprintf (this->xine, XINE_VERBOSITY_LOG,
+      LOG_MODULE ": falied to create video textures.\n");
     return 0;
+  }
 
   uvh = (h + 1) >> 1;
   if (bytes_per_pixel <= 1) {
-    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_y],   w,      h,       this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
-    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u_v], w >> 1, uvh * 2, this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
-    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u],   w >> 1, uvh,     this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
-    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_v],   w >> 1, uvh,     this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_y],   w,      h,       this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_u_v], w >> 1, uvh * 2, this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_u],   w >> 1, uvh,     this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_v],   w >> 1, uvh,     this->fmt_1p, GL_UNSIGNED_BYTE, GL_NEAREST);
   } else {
     /* TJ. Ums Verrecke net...
      * I'm sorry.
@@ -702,67 +916,73 @@ static int opengl2_check_textures_size (opengl2_driver_t *this_gen, int w, int h
      * The closest thing working is extracting the high bytes.
      * This extends 10bit deep color to massive 2 bits :-/
      * And not even this is portable to all of my drivers.
+     * Furthermore, both nvidia and mesa seem to always use RGBA32F when requested
+     * explicitly, or RGBA in all other cases internally. 16bit upload to the former
+     * may work but would waste a lot of gpu mem there.
      * Lets try and upload as pairs of 8bit, and rejoin later in the shader. */
-    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_y],   w,      h,       this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
-    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u_v], w >> 1, uvh * 2, this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
-    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_u],   w >> 1, uvh,     this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
-    _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_v],   w >> 1, uvh,     this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_y],   w,      h,       this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_u_v], w >> 1, uvh * 2, this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_u],   w >> 1, uvh,     this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+    _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_v],   w >> 1, uvh,     this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
   }
-  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_yuv], w,      h,       this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
-  _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_uv],  w >> 1, uvh,     this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+  _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_yuv], w,      h,       this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
+  _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_uv],  w >> 1, uvh,     this->fmt_2p, GL_UNSIGNED_BYTE, GL_NEAREST);
 
   if (this->hw) {
+    uint32_t i;
+
     for (i = 0; i < 3; i++) {
-      _config_texture (GL_TEXTURE_2D, ytex->tex[OGL2_TEX_HW0 + i], 0, 0, 0, 0, GL_NEAREST);
+      _config_texture (GL_TEXTURE_2D, this->tex[OGL2_TEX_HW0 + i], 0, 0, 0, 0, GL_NEAREST);
     }
   }
 
   glBindTexture( GL_TEXTURE_2D, 0 );
 
-  glBindBuffer( GL_PIXEL_UNPACK_BUFFER, this->videoPBO );
-  glBufferData( GL_PIXEL_UNPACK_BUFFER, w * h * 2, NULL, GL_STREAM_DRAW );
-  glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+  {
+    uint32_t i;
+
+    for (i = 0; i < OGL2_NUM_VIDEO_PBO; i++) {
+      glBindBuffer (GL_PIXEL_UNPACK_BUFFER, this->PBO[i]);
+      glBufferData (GL_PIXEL_UNPACK_BUFFER, w * uvh * 4, NULL, GL_STREAM_DRAW);
+    }
+    glBindBuffer (GL_PIXEL_UNPACK_BUFFER, 0);
+  }
 
   ytex->width = w;
   ytex->height = h;
 
-  _config_texture (GL_TEXTURE_RECTANGLE_ARB, ytex->tex[OGL2_TEX_VIDEO_0], w, h, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
-  _config_texture (GL_TEXTURE_RECTANGLE_ARB, ytex->tex[OGL2_TEX_VIDEO_1], w, h, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
-
-  glBindTexture( GL_TEXTURE_RECTANGLE_ARB, 0 );
+  _config_texture (GL_TEXTURE_RECTANGLE_ARB, this->tex[OGL2_TEX_VIDEO_0], w, h, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
+  _config_texture (GL_TEXTURE_RECTANGLE_ARB, this->tex[OGL2_TEX_VIDEO_1], w, h, GL_RGBA, GL_UNSIGNED_BYTE, GL_LINEAR);
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, 0);
 
   glBindFramebuffer( GL_FRAMEBUFFER, this->fbo );
-  glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE_ARB, ytex->tex[OGL2_TEX_VIDEO_0], 0 );
-  glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_RECTANGLE_ARB, ytex->tex[OGL2_TEX_VIDEO_1], 0 );
+  glFramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE_ARB, this->tex[OGL2_TEX_VIDEO_0], 0);
+  glFramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_RECTANGLE_ARB, this->tex[OGL2_TEX_VIDEO_1], 0);
   glBindFramebuffer( GL_FRAMEBUFFER, 0 );
 
-  return 1;
+  return _OGL2_STATE_OK | _OGL2_STATE_CHANGED;
 }
 
 
-static void opengl2_upload_overlay(opengl2_driver_t *this, opengl2_overlay_t *o, vo_overlay_t *overlay)
-{
-  if ( o->tex && ((o->tex_w != o->ovl_w) || (o->tex_h != o->ovl_h)) ) {
-    glDeleteTextures( 1, &o->tex );
-    o->tex = 0;
+static void opengl2_upload_overlay (opengl2_driver_t *this, opengl2_overlay_t *o, vo_overlay_t *overlay) {
+  uint32_t ii = o - this->overlays;
+
+  if (this->overlay_tex[ii] && ((o->tex_w != o->ovl_w) || (o->tex_h != o->ovl_h))) {
+    glDeleteTextures (1, this->overlay_tex + ii);
+    this->overlay_tex[ii] = 0;
   }
 
-  if ( !o->tex ) {
-    glGenTextures( 1, &o->tex );
+  if (!this->overlay_tex[ii]) {
+    glGenTextures (1, this->overlay_tex + ii);
     o->tex_w = o->ovl_w;
     o->tex_h = o->ovl_h;
   }
 
-  if ( overlay->rle && !this->overlayPBO ) {
-    glGenBuffers( 1, &this->overlayPBO );
-    if ( !this->overlayPBO ) {
-      xprintf( this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": overlay PBO failed\n" );
-      return;
-    }
-  }
+  if (overlay->rle && !this->PBO[OGL2_OVERLAY_PBO])
+    return;
 
   glActiveTexture( GL_TEXTURE0 );
-  glBindTexture( GL_TEXTURE_RECTANGLE_ARB, o->tex );
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, this->overlay_tex[ii]);
 
   if (overlay->argb_layer) {
     pthread_mutex_lock(&overlay->argb_layer->mutex); /* buffer can be changed or freed while unlocked */
@@ -773,7 +993,7 @@ static void opengl2_upload_overlay(opengl2_driver_t *this, opengl2_overlay_t *o,
     pthread_mutex_unlock(&overlay->argb_layer->mutex);
 
   } else {
-    glBindBuffer( GL_PIXEL_UNPACK_BUFFER_ARB, this->overlayPBO );
+    glBindBuffer (GL_PIXEL_UNPACK_BUFFER_ARB, this->PBO[OGL2_OVERLAY_PBO]);
     glBufferData( GL_PIXEL_UNPACK_BUFFER_ARB, o->tex_w * o->tex_h * 4, NULL, GL_STREAM_DRAW );
 
     void *rgba = glMapBuffer( GL_PIXEL_UNPACK_BUFFER_ARB, GL_WRITE_ONLY );
@@ -858,11 +1078,14 @@ static void opengl2_overlay_end (vo_driver_t *this_gen, vo_frame_t *vo_img)
   this->num_ovls = this->ovl_changed - 1;
 
   /* free unused textures and buffers */
-  for ( i = this->num_ovls; i < XINE_VORAW_MAX_OVL && this->overlays[i].tex; ++i ) {
+  for (i = this->num_ovls; this->overlay_tex[i]; i++) {
     this->overlays[i].ovl_w = 0;
     this->overlays[i].ovl_h = 0;
-    glDeleteTextures( 1, &this->overlays[i].tex );
-    this->overlays[i].tex = 0;
+  }
+  i -= this->num_ovls;
+  if (i > 0) {
+    glDeleteTextures (i, this->overlay_tex + this->num_ovls);
+    memset (this->overlay_tex + this->num_ovls, 0, i * sizeof (this->overlay_tex[0]));
   }
 
   this->gl->release_current(this->gl);
@@ -988,7 +1211,7 @@ static void opengl2_draw_scaled_overlays( opengl2_driver_t *that, opengl2_frame_
     }
 
     glActiveTexture( GL_TEXTURE0 );
-    glBindTexture( GL_TEXTURE_RECTANGLE_ARB, o->tex );
+    glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->overlay_tex[o - that->overlays]);
 
     glBegin( GL_QUADS );
       glTexCoord2f( 0, 0 );                  glVertex3f( or.x1, or.y1, 0.);
@@ -1030,7 +1253,7 @@ static void opengl2_draw_unscaled_overlays( opengl2_driver_t *that )
     }
 
     glActiveTexture( GL_TEXTURE0 );
-    glBindTexture( GL_TEXTURE_RECTANGLE_ARB, o->tex );
+    glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->overlay_tex[o - that->overlays]);
 
     glBegin( GL_QUADS );
       glTexCoord2f (map.in.x0, map.in.y0);    glVertex3f (map.out.x0, map.out.y0, 0.);
@@ -1046,13 +1269,13 @@ static void opengl2_draw_unscaled_overlays( opengl2_driver_t *that )
 
 static GLuint opengl2_swap_textures( opengl2_driver_t *that, GLuint current_dest )
 {
-  if (current_dest == that->yuvtex.tex[OGL2_TEX_VIDEO_0]) {
+  if (current_dest == that->tex[OGL2_TEX_VIDEO_0]) {
     glDrawBuffer( GL_COLOR_ATTACHMENT1 );
-    return that->yuvtex.tex[OGL2_TEX_VIDEO_1];
+    return that->tex[OGL2_TEX_VIDEO_1];
   }
 
   glDrawBuffer( GL_COLOR_ATTACHMENT0 );
-  return that->yuvtex.tex[OGL2_TEX_VIDEO_0];
+  return that->tex[OGL2_TEX_VIDEO_0];
 }
 
 
@@ -1100,10 +1323,15 @@ typedef struct {
   GLuint video_texture;
 } opengl2_draw_info_t;
 
-static int _opengl2_setup_bicubic (opengl2_driver_t *that, uint32_t flags) {
+static uint32_t _opengl2_setup_bicubic (opengl2_driver_t *that, uint32_t flags) {
+  uint32_t state = _OGL2_STATE_OK;
+
   if (flags & OGL2_BC_LUT) {
-    if (!that->bicubic.lut_texture && !create_lut_texture (that))
-      return 0;
+    if (!that->tex[OGL2_TEX_CUBIC_LUT]) {
+      if (!create_lut_texture (that))
+        return 0;
+      state |= _OGL2_STATE_CHANGED;
+    }
     that->bicubic.flags &= ~OGL2_BC_LUT;
   }
   if (flags & OGL2_BC_PROG_1) {
@@ -1126,27 +1354,30 @@ static int _opengl2_setup_bicubic (opengl2_driver_t *that, uint32_t flags) {
     }
     that->bicubic.flags &= ~OGL2_BC_FBO;
   }
-  return 1;
+  return state;
 }
 
 static inline int opengl2_setup_bicubic (opengl2_driver_t *that, uint32_t flags) {
   flags &= that->bicubic.flags;
   if (!flags)
-    return 1;
+    return _OGL2_STATE_OK;
   return _opengl2_setup_bicubic (that, flags);
 }
 
-static int opengl2_draw_video_bicubic (opengl2_driver_t *that, const opengl2_draw_info_t *info) {
-  if (!opengl2_setup_bicubic (that, OGL2_BC_LUT | OGL2_BC_PROG_1 | OGL2_BC_PROG_2 | OGL2_BC_FBO))
+static uint32_t opengl2_draw_video_bicubic (opengl2_driver_t *that, const opengl2_draw_info_t *info) {
+  uint32_t state = opengl2_setup_bicubic (that, OGL2_BC_LUT | OGL2_BC_PROG_1 | OGL2_BC_PROG_2 | OGL2_BC_FBO);
+
+  if (!state)
     return 0;
 
   if ((that->bicubic.pass1_tex_w ^ info->dw) | (that->bicubic.pass1_tex_h ^ info->dh)) {
-    if (that->bicubic.pass1_texture)
-      glDeleteTextures (1, &that->bicubic.pass1_texture);
-    glGenTextures (1, &that->bicubic.pass1_texture);
-    if (!that->bicubic.pass1_texture)
+    if (that->tex[OGL2_TEX_CUBIC_TEMP])
+      glDeleteTextures (1, &that->tex[OGL2_TEX_CUBIC_TEMP]);
+    glGenTextures (1, &that->tex[OGL2_TEX_CUBIC_TEMP]);
+    if (!that->tex[OGL2_TEX_CUBIC_TEMP])
       return 0;
-    _config_texture (GL_TEXTURE_RECTANGLE_ARB, that->bicubic.pass1_texture,
+    state |= _OGL2_STATE_CHANGED;
+    _config_texture (GL_TEXTURE_RECTANGLE_ARB, that->tex[OGL2_TEX_CUBIC_TEMP],
         info->dw, info->dh, GL_RGBA, GL_UNSIGNED_BYTE, GL_NEAREST);
     glBindTexture (GL_TEXTURE_RECTANGLE_ARB, 0);
     that->bicubic.pass1_tex_w = info->dw;
@@ -1155,7 +1386,7 @@ static int opengl2_draw_video_bicubic (opengl2_driver_t *that, const opengl2_dra
       LOG_MODULE ": bicubic temp texture %dx%d.\n", info->dw, info->dh);
   }
   glBindFramebuffer (GL_FRAMEBUFFER, that->bicubic.fbo);
-  glFramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE_ARB, that->bicubic.pass1_texture, 0);
+  glFramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE_ARB, that->tex[OGL2_TEX_CUBIC_TEMP], 0);
 
   glViewport (0, 0, info->dw, info->dh);
   glMatrixMode (GL_PROJECTION);
@@ -1169,7 +1400,7 @@ static int opengl2_draw_video_bicubic (opengl2_driver_t *that, const opengl2_dra
   glTexParameteri (GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri (GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   glActiveTexture (GL_TEXTURE1);
-  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->bicubic.lut_texture);
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->tex[OGL2_TEX_CUBIC_LUT]);
   glUseProgram (that->bicubic.pass1_program.program);
   glUniform1i (that->bicubic.pass1_program.args[0], 0);
   glUniform1i (that->bicubic.pass1_program.args[1], 1);
@@ -1195,9 +1426,9 @@ static int opengl2_draw_video_bicubic (opengl2_driver_t *that, const opengl2_dra
   glClear (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
   glActiveTexture (GL_TEXTURE0);
-  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->bicubic.pass1_texture);
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->tex[OGL2_TEX_CUBIC_TEMP]);
   glActiveTexture (GL_TEXTURE1);
-  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->bicubic.lut_texture);
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->tex[OGL2_TEX_CUBIC_LUT]);
   glUseProgram (that->bicubic.pass2_program.program);
   glUniform1i (that->bicubic.pass2_program.args[0], 0);
   glUniform1i (that->bicubic.pass2_program.args[1], 1);
@@ -1212,11 +1443,13 @@ static int opengl2_draw_video_bicubic (opengl2_driver_t *that, const opengl2_dra
 
   glUseProgram (0);
 
-  return 1;
+  return state;
 }
 
-static int opengl2_draw_video_cubic_x (opengl2_driver_t *that, const opengl2_draw_info_t *info) {
-  if (!opengl2_setup_bicubic (that, OGL2_BC_LUT | OGL2_BC_PROG_1))
+static uint32_t opengl2_draw_video_cubic_x (opengl2_driver_t *that, const opengl2_draw_info_t *info) {
+  uint32_t state = opengl2_setup_bicubic (that, OGL2_BC_LUT | OGL2_BC_PROG_1);
+
+  if (!state)
     return 0;
 
   glViewport (0, 0, info->guiw, info->guih);
@@ -1233,7 +1466,7 @@ static int opengl2_draw_video_cubic_x (opengl2_driver_t *that, const opengl2_dra
   glTexParameteri (GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri (GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   glActiveTexture (GL_TEXTURE1);
-  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->bicubic.lut_texture);
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->tex[OGL2_TEX_CUBIC_LUT]);
   glUseProgram (that->bicubic.pass1_program.program);
   glUniform1i (that->bicubic.pass1_program.args[0], 0);
   glUniform1i (that->bicubic.pass1_program.args[1], 1);
@@ -1248,11 +1481,13 @@ static int opengl2_draw_video_cubic_x (opengl2_driver_t *that, const opengl2_dra
 
   glUseProgram (0);
 
-  return 1;
+  return state;
 }
 
-static int opengl2_draw_video_cubic_y (opengl2_driver_t *that, const opengl2_draw_info_t *info) {
-  if (!opengl2_setup_bicubic (that, OGL2_BC_LUT | OGL2_BC_PROG_2))
+static uint32_t opengl2_draw_video_cubic_y (opengl2_driver_t *that, const opengl2_draw_info_t *info) {
+  uint32_t state = opengl2_setup_bicubic (that, OGL2_BC_LUT | OGL2_BC_PROG_2);
+
+  if (!state)
     return 0;
 
   glViewport (0, 0, info->guiw, info->guih);
@@ -1269,7 +1504,7 @@ static int opengl2_draw_video_cubic_y (opengl2_driver_t *that, const opengl2_dra
   glTexParameteri (GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri (GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   glActiveTexture (GL_TEXTURE1);
-  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->bicubic.lut_texture);
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->tex[OGL2_TEX_CUBIC_LUT]);
   glUseProgram (that->bicubic.pass2_program.program);
   glUniform1i (that->bicubic.pass2_program.args[0], 0);
   glUniform1i (that->bicubic.pass2_program.args[1], 1);
@@ -1284,7 +1519,7 @@ static int opengl2_draw_video_cubic_y (opengl2_driver_t *that, const opengl2_dra
 
   glUseProgram (0);
 
-  return 1;
+  return state;
 }
 
 static int opengl2_draw_video_simple (opengl2_driver_t *that, const opengl2_draw_info_t *info) {
@@ -1311,10 +1546,10 @@ static int opengl2_draw_video_simple (opengl2_driver_t *that, const opengl2_draw
     glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx2, info->dy1, 0);
   glEnd ();
 
-  return 1;
+  return _OGL2_STATE_OK;
 }
 
-static void opengl2_draw_video_bilinear (opengl2_driver_t *that, const opengl2_draw_info_t *info) {
+static uint32_t opengl2_draw_video_bilinear (opengl2_driver_t *that, const opengl2_draw_info_t *info) {
   (void)that;
 
   glViewport (0, 0, info->guiw, info->guih);
@@ -1337,6 +1572,8 @@ static void opengl2_draw_video_bilinear (opengl2_driver_t *that, const opengl2_d
     glTexCoord2f (info->sx2, info->sy2); glVertex3f (info->dx2, info->dy2, 0);
     glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx2, info->dy1, 0);
   glEnd ();
+
+  return _OGL2_STATE_OK;
 }
 
 static void _upload_texture (GLenum target, GLuint tex, GLenum format, GLenum type,
@@ -1374,20 +1611,20 @@ static GLuint opengl2_use_csc (opengl2_driver_t *that, opengl2_csc_shader_t what
   return n;
 }
 
-static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
-{
+static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
   int bits = (frame->vo_frame.format == XINE_IMGFMT_YV12_DEEP) ? VO_GET_FLAGS_DEPTH(frame->vo_frame.flags) : 8;
   int bpp = (bits + 7) >> 3;
   unsigned int sw_format = frame->format;
   int uvh = 0;
+  uint32_t state;
 
-  if (!that->gl->make_current(that->gl)) {
-    return;
-  }
+  if (!that->gl->make_current (that->gl))
+    return 0;
 
-  if (!opengl2_check_textures_size (that, frame->width, frame->height, bpp)) {
-    that->gl->release_current(that->gl);
-    return;
+  state = opengl2_check_textures_size (that, frame->width, frame->height, bits);
+  if (!state) {
+    that->gl->release_current (that->gl);
+    return 0;
   }
 
   opengl2_update_csc_matrix (that, frame, bits);
@@ -1396,11 +1633,11 @@ static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
 
   if (that->hw && frame->format == that->hw->frame_format) {
     unsigned tex, num_texture;
-    that->glconv->get_textures(that->glconv, &frame->vo_frame, GL_TEXTURE_2D,
-                               &that->yuvtex.tex[OGL2_TEX_HW0], &num_texture, &sw_format);
+    that->glconv->get_textures (that->glconv, &frame->vo_frame, GL_TEXTURE_2D,
+      &that->tex[OGL2_TEX_HW0], &num_texture, &sw_format);
     for (tex = 0; tex < num_texture; tex++) {
       glActiveTexture (GL_TEXTURE0 + tex);
-      glBindTexture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_HW0 + tex]);
+      glBindTexture (GL_TEXTURE_2D, that->tex[OGL2_TEX_HW0 + tex]);
     }
   }
   else if (frame->format == XINE_IMGFMT_YV12) {
@@ -1409,47 +1646,47 @@ static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
     if ((frame->vo_frame.pitches[1] == frame->vo_frame.pitches[2])
       && (frame->vo_frame.base[1] + frame->vo_frame.pitches[1] * uvh == frame->vo_frame.base[2])) {
       glActiveTexture (GL_TEXTURE0);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, that->videoPBO);
+      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
       glActiveTexture (GL_TEXTURE1);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_u_v], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, that->videoPBO);
+      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u_v], that->fmt_1p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, _opengl2_next_videoPBO (that));
     } else {
       glActiveTexture (GL_TEXTURE0);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, that->videoPBO);
+      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
       glActiveTexture (GL_TEXTURE1);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_u], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh, that->videoPBO);
+      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u], that->fmt_1p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh, _opengl2_next_videoPBO (that));
       glActiveTexture (GL_TEXTURE2);
-      _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_v], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[2], frame->vo_frame.pitches[2], bpp, uvh, that->videoPBO);
+      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_v], that->fmt_1p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[2], frame->vo_frame.pitches[2], bpp, uvh, _opengl2_next_videoPBO (that));
       uvh = 0;
     }
   }
   else if (frame->format == XINE_IMGFMT_YV12_DEEP) {
     uvh = (frame->height + 1) >> 1;
     glActiveTexture (GL_TEXTURE0);
-    _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_y], that->fmt_2p, GL_UNSIGNED_BYTE,
-      frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, that->videoPBO);
+    _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_2p, GL_UNSIGNED_BYTE,
+      frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
     glActiveTexture (GL_TEXTURE1);
-    _upload_texture (GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_u_v], that->fmt_2p, GL_UNSIGNED_BYTE,
-      frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, that->videoPBO);
+    _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u_v], that->fmt_2p, GL_UNSIGNED_BYTE,
+      frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, _opengl2_next_videoPBO (that));
   }
   else if (frame->format == XINE_IMGFMT_NV12) {
 
     glActiveTexture (GL_TEXTURE0);
-    _upload_texture(GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
-                    frame->vo_frame.base[0], frame->vo_frame.pitches[0], 1, frame->height, that->videoPBO);
+    _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
+                    frame->vo_frame.base[0], frame->vo_frame.pitches[0], 1, frame->height, _opengl2_next_videoPBO (that));
 
     glActiveTexture (GL_TEXTURE1);
-    _upload_texture(GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_uv], that->fmt_2p, GL_UNSIGNED_BYTE,
-                    frame->vo_frame.base[1], frame->vo_frame.pitches[1], 2, (frame->height+1)/2, that->videoPBO);
+    _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_uv], that->fmt_2p, GL_UNSIGNED_BYTE,
+                    frame->vo_frame.base[1], frame->vo_frame.pitches[1], 2, (frame->height+1)/2, _opengl2_next_videoPBO (that));
   }
   else if ( frame->format == XINE_IMGFMT_YUY2 ) {
     glActiveTexture( GL_TEXTURE0 );
-    _upload_texture(GL_TEXTURE_2D, that->yuvtex.tex[OGL2_TEX_yuv], that->fmt_2p, GL_UNSIGNED_BYTE,
-                    frame->vo_frame.base[0], frame->vo_frame.pitches[0], 2, frame->height, that->videoPBO);
+    _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_yuv], that->fmt_2p, GL_UNSIGNED_BYTE,
+                    frame->vo_frame.base[0], frame->vo_frame.pitches[0], 2, frame->height, _opengl2_next_videoPBO (that));
   }
   else {
     /* unknown format */
@@ -1489,7 +1726,7 @@ static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
   glMatrixMode( GL_MODELVIEW );
   glLoadIdentity();
 
-  GLuint video_texture = that->yuvtex.tex[OGL2_TEX_VIDEO_0];
+  GLuint video_texture = that->tex[OGL2_TEX_VIDEO_0];
   glDrawBuffer( GL_COLOR_ATTACHMENT0 );
 
   glBegin( GL_QUADS );
@@ -1524,7 +1761,6 @@ static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
 
   // draw on screen
   {
-    int res = 0;
     opengl2_draw_info_t info;
 
     info.video_texture = video_texture;
@@ -1555,28 +1791,29 @@ static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
     }
     that->transform.changed = 0;
 
+    state &= ~_OGL2_STATE_OK;
     switch (that->bicubic.mode2) {
       case SCALE_CATMULLROM:
       case SCALE_COS:
         if (that->sc.displayed_width != that->sc.output_width) {
           if (that->sc.displayed_height != that->sc.output_height)
-            res = opengl2_draw_video_bicubic (that, &info);
+            state |= opengl2_draw_video_bicubic (that, &info);
           else
-            res = opengl2_draw_video_cubic_x (that, &info);
-        } else {
-          if (that->sc.displayed_height != that->sc.output_height)
-            res = opengl2_draw_video_cubic_y (that, &info);
-          else
-            res = opengl2_draw_video_simple (that, &info);
+            state |= opengl2_draw_video_cubic_x (that, &info);
+          break;
         }
-        break;
+        if (that->sc.displayed_height != that->sc.output_height) {
+          state |= opengl2_draw_video_cubic_y (that, &info);
+          break;
+        }
+        /* fall through */
       case SCALE_SIMPLE:
-        res = opengl2_draw_video_simple (that, &info);
+        state |= opengl2_draw_video_simple (that, &info);
         break;
       default: ;
     }
-    if (!res)
-      opengl2_draw_video_bilinear (that, &info);
+    if (!(state & _OGL2_STATE_OK))
+      state |= opengl2_draw_video_bilinear (that, &info);
     that->bicubic.mode_changed = 0;
   }
 
@@ -1587,7 +1824,12 @@ static void opengl2_draw( opengl2_driver_t *that, opengl2_frame_t *frame )
     //that->mglXSwapInterval (1);
 
   that->gl->swap_buffers (that->gl);
+
+  if (state & _OGL2_STATE_CHANGED)
+    _ogl2_dump_tex_fmts (that);
+
   that->gl->release_current (that->gl);
+  return state & _OGL2_STATE_OK;
 }
 
 static void opengl2_display_frame( vo_driver_t *this_gen, vo_frame_t *frame_gen )
@@ -1896,25 +2138,16 @@ static void opengl2_dispose (vo_driver_t *this_gen) {
     opengl2_delete_program (&this->bicubic.pass1_program);
   if (this->bicubic.pass2_program.compiled)
     opengl2_delete_program (&this->bicubic.pass2_program);
-  if (this->bicubic.lut_texture)
-    glDeleteTextures (1, &this->bicubic.lut_texture);
-  if (this->bicubic.pass1_texture)
-    glDeleteTextures (1, &this->bicubic.pass1_texture);
   if (this->bicubic.fbo)
     glDeleteFramebuffers (1, &this->bicubic.fbo);
 
-  glDeleteTextures (OGL2_TEX_LAST, this->yuvtex.tex);
+  glDeleteTextures (OGL2_TEX_LAST, this->tex);
   if ( this->fbo )
     glDeleteFramebuffers( 1, &this->fbo );
-  if ( this->videoPBO )
-    glDeleteBuffers( 1, &this->videoPBO );
-  if (this->overlayPBO)
-    glDeleteBuffers( 1, &this->overlayPBO );
+  if (this->PBO[0])
+    glDeleteBuffers (sizeof (this->PBO) / sizeof (this->PBO[0]), this->PBO);
 
-  int i;
-  for ( i=0; i<XINE_VORAW_MAX_OVL; ++i ) {
-    glDeleteTextures( 1, &this->overlays[i].tex );
-  }
+  glDeleteTextures (XINE_VORAW_MAX_OVL, this->overlay_tex);
 
   this->gl->release_current(this->gl);
   this->gl->dispose(&this->gl);
@@ -1960,8 +2193,6 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
   this->sharp.program.compiled         = 0;
   this->bicubic.pass1_program.compiled = 0;
   this->bicubic.pass2_program.compiled = 0;
-  this->bicubic.lut_texture            = 0;
-  this->bicubic.pass1_texture          = 0;
   this->bicubic.pass1_tex_w            = 0;
   this->bicubic.pass1_tex_h            = 0;
   this->bicubic.fbo                    = 0;
@@ -1969,26 +2200,26 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
   this->bicubic.mode_changing          = 0;
   this->ovl_changed                    = 0;
   this->num_ovls                       = 0;
-  this->yuvtex.tex[OGL2_TEX_VIDEO_0]   = 0;
-  this->yuvtex.tex[OGL2_TEX_VIDEO_1]   = 0;
-  this->yuvtex.tex[OGL2_TEX_y]         = 0;
-  this->yuvtex.tex[OGL2_TEX_u_v]       = 0;
-  this->yuvtex.tex[OGL2_TEX_u]         = 0;
-  this->yuvtex.tex[OGL2_TEX_v]         = 0;
-  this->yuvtex.tex[OGL2_TEX_yuv]       = 0;
-  this->yuvtex.tex[OGL2_TEX_uv]        = 0;
+  {
+    int32_t i;
+    for (i = 0; i < OGL2_TEX_LAST; i++)
+      this->tex[i]                     = 0;
+    for (i = 0; i < XINE_VORAW_MAX_OVL + 1; i++)
+      thie->overlay_tex[i]             = 0;
+  }
   this->yuvtex.width                   = 0;
   this->yuvtex.height                  = 0;
   this->yuvtex.bytes_per_pixel         = 0;
   this->fbo                            = 0;
-  this->videoPBO                       = 0;
+  this->PBO[0]                         = 0;
+  this->PBO[1]                         = 0;
+  this->PBO[2]                         = 0;
   {
     int i;
     for (i = 0; i < XINE_VORAW_MAX_OVL; ++i) {
       this->overlays[i].ovl_w = this->overlays[i].ovl_h = 0;
       this->overlays[i].ovl_x = this->overlays[i].ovl_y = 0;
       this->overlays[i].unscaled = 0;
-      this->overlays[i].tex = 0;
       this->overlays[i].tex_w = this->overlays[i].tex_h = 0;
     }
   }
@@ -2093,8 +2324,9 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
         const char p2_swizzle = (this->fmt_2p == GL_RG) ? 'g' : 'a';
         uint32_t u;
 
-        if (!opengl2_check_textures_size (this, INITWIDTH, INITHEIGHT, 1))
+        if (!opengl2_check_textures_size (this, INITWIDTH, INITHEIGHT, 8))
           break;
+
         if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420], yuv420_frag, "yuv420_frag", yuv420_args))
           break;
         if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420j], yuv420j_frag, "yuv420j_frag", yuv420j_args))
