@@ -1438,6 +1438,24 @@ static vo_frame_t * crop_frame( xine_video_port_t *this_gen, vo_frame_t *img ) {
   return dupl;
 }
 
+static void vo_set_img_ei (vo_frame_t *img) {
+  xine_stream_private_t *s = (xine_stream_private_t *)img->stream;
+
+  if (img->pts) {
+    xine_stream_private_t *m = s->side_streams[0];
+    uint32_t b = m->video_decoder_ei_index, i = b;
+
+    do {
+      if (img->pts == m->ei[2 + i].pts) {
+        _x_extra_info_merge (img->extra_info, &m->ei[2 + i].ei);
+        return;
+      }
+      i = (i + _XINE_EI_RING_SIZE - 1) & (_XINE_EI_RING_SIZE - 1);
+    } while (i != b);
+  }
+  _x_extra_info_merge (img->extra_info, s->video_decoder_extra_info);
+}
+
 static int vo_frame_draw (vo_frame_t *img, xine_stream_t *s) {
 
   xine_stream_private_t *stream = (xine_stream_private_t *)s;
@@ -1491,7 +1509,7 @@ static int vo_frame_draw (vo_frame_t *img, xine_stream_t *s) {
       }
     }
     img->stream = &stream->s;
-    _x_extra_info_merge( img->extra_info, stream->video_decoder_extra_info );
+    vo_set_img_ei (img);
     stream->s.metronom->got_video_frame (stream->s.metronom, img);
 #ifdef ADD_KEYFRAME_INDEX
     if (FIXME: IS_KEYFRAME (img)) {

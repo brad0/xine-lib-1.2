@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2021 the xine project
+ * Copyright (C) 2000-2022 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -1106,8 +1106,9 @@ xine_stream_t *xine_stream_new (xine_t *this, xine_audio_port_t *ao, xine_video_
   _x_extra_info_reset (&stream->ei[1]);
   */
 
-  stream->audio_decoder_extra_info = &stream->ei[0];
-  stream->video_decoder_extra_info = &stream->ei[1];
+  stream->audio_decoder_extra_info = &stream->ei[0].ei;
+  stream->video_decoder_extra_info = &stream->ei[1].ei;
+  stream->video_decoder_ei_index   = 0;
 
   stream->side_streams[0]       = stream;
   stream->id_flag               = 1 << 0;
@@ -4053,3 +4054,4 @@ int _x_keyframes_set (xine_stream_t *s, xine_keyframes_entry_t *list, int size) 
     "keyframes: got %d of them.\n", stream->index.used);
   return 0;
 }
+

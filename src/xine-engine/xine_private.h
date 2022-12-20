@@ -693,7 +693,12 @@ typedef struct xine_stream_private_st {
   /* _x_find_input_plugin () recursion protection */
   input_class_t             *query_input_plugins[2];
 
-  extra_info_t               ei[2];
+#define _XINE_EI_RING_SIZE 16
+  uint32_t                   video_decoder_ei_index;
+  struct {
+    int64_t                  pts;
+    extra_info_t             ei;
+  }                          ei[2 + _XINE_EI_RING_SIZE];
 } xine_stream_private_t;
 
 void xine_current_extra_info_set (xine_stream_private_t *stream, const extra_info_t *info) INTERNAL;

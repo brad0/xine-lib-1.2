@@ -3553,9 +3553,9 @@ static int demux_qt_send_chunk(demux_plugin_t *this_gen) {
     while (remaining_sample_bytes) {
       buf = this->video_fifo->buffer_pool_size_alloc (this->video_fifo, remaining_sample_bytes);
       buf->type = trak->properties->codec_buftype;
-      buf->extra_info->input_time = qt_pts_2_msecs (trak->frames[i].pts);
-      buf->extra_info->input_normpos = qt_msec_2_normpos (this, buf->extra_info->input_time);
       buf->pts = trak->frames[i].pts + (int64_t)trak->frames[i].ptsoffs + this->ptsoffs;
+      buf->extra_info->input_time = qt_pts_2_msecs (buf->pts);
+      buf->extra_info->input_normpos = qt_msec_2_normpos (this, buf->extra_info->input_time);
 
       buf->decoder_flags |= BUF_FLAG_FRAMERATE;
       buf->decoder_info[0] = frame_duration;
