@@ -1618,9 +1618,11 @@ static int demux_real_send_chunk(demux_plugin_t *this_gen) {
         }
 
         /* if the video stream has b-frames fix the timestamps */
-        if((this->video_stream->format >= 0x20200002) &&
-           (buf->decoder_flags & BUF_FLAG_FRAME_START))
-          pts = (int64_t)real_get_reordered_pts (this, buf->content, timestamp) * 90;
+        if ((this->video_stream->format >= 0x20200002) &&
+           (buf->decoder_flags & BUF_FLAG_FRAME_START)) {
+          input_time = real_get_reordered_pts (this, buf->content, timestamp);
+          pts = (int64_t)input_time * 90;
+        }
 
         /* this test was moved from ffmpeg video decoder.
          * fixme: is pts only valid on frame start? */
@@ -2251,3 +2253,4 @@ void *demux_real_init_class (xine_t *xine, const void *data) {
 
   return (void *)&demux_real_class;
 }
+
