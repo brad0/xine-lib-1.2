@@ -137,7 +137,7 @@ void _x_extra_info_reset( extra_info_t *extra_info ) {
   memset( extra_info, 0, sizeof(extra_info_t) );
 }
 
-void _x_extra_info_merge( extra_info_t *dst, extra_info_t *src ) {
+void _x_extra_info_merge (extra_info_t *dst, const extra_info_t *src) {
 
   if (!src->invalid) {
     if( src->input_normpos )
