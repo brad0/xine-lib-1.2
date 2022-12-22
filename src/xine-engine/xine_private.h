@@ -695,6 +695,7 @@ typedef struct xine_stream_private_st {
 
 #define _XINE_EI_RING_SIZE 16
   uint32_t                   video_decoder_ei_index;
+  uint8_t                    video_decoder_ei_fast[256];
   struct {
     int64_t                  pts;
     extra_info_t             ei;

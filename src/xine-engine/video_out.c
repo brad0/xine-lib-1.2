@@ -1440,20 +1440,28 @@ static vo_frame_t * crop_frame( xine_video_port_t *this_gen, vo_frame_t *img ) {
 
 static void vo_set_img_ei (vo_frame_t *img) {
   xine_stream_private_t *s = (xine_stream_private_t *)img->stream;
+  const extra_info_t *ei = s->video_decoder_extra_info;
 
-  if (img->pts) {
+  if (img->pts) do {
     xine_stream_private_t *m = s->side_streams[0];
-    uint32_t b = m->video_decoder_ei_index, i = b;
+    uint32_t b, i;
 
+    i = m->video_decoder_ei_fast[((uint32_t)img->pts >> 9) & 255];
+    if (img->pts == m->ei[2 + i].pts) {
+      ei = &m->ei[2 + i].ei;
+      break;
+    }
+
+    b = i = m->video_decoder_ei_index;
     do {
       if (img->pts == m->ei[2 + i].pts) {
-        _x_extra_info_merge (img->extra_info, &m->ei[2 + i].ei);
-        return;
+        ei = &m->ei[2 + i].ei;
+        break;
       }
       i = (i + _XINE_EI_RING_SIZE - 1) & (_XINE_EI_RING_SIZE - 1);
     } while (i != b);
-  }
-  _x_extra_info_merge (img->extra_info, s->video_decoder_extra_info);
+  } while (0);
+  _x_extra_info_merge (img->extra_info, ei);
 }
 
 static int vo_frame_draw (vo_frame_t *img, xine_stream_t *s) {
@@ -3438,4 +3446,3 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
 
   return &this->vo;
 }
-

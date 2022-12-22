@@ -236,6 +236,9 @@ static void *video_decoder_loop (void *stream_gen) {
         if (buf->pts && (buf->pts != last_pts)) {
           last_pts = buf->pts;
           m->video_decoder_ei_index = (m->video_decoder_ei_index + 1) & (_XINE_EI_RING_SIZE - 1);
+          /* this covers roughly 1.4 seconds at 5.7 ms resolution, which alone should be
+           * enough to identify the ring index used. */
+          m->video_decoder_ei_fast[((uint32_t)last_pts >> 9) & 255] = m->video_decoder_ei_index;
           m->ei[2 + m->video_decoder_ei_index].pts = last_pts;
           m->ei[2 + m->video_decoder_ei_index].ei  = *stream->video_decoder_extra_info;
         }
