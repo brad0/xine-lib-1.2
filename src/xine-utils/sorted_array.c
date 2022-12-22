@@ -193,10 +193,10 @@ xine_sarray_t *xine_sarray_new (size_t initial_size, xine_sarray_comparator_t co
 
   if (!comparator)
     comparator = _xine_sarray_dummy_comp;
-  if (initial_size == 0)
+  if (initial_size < MIN_CHUNK_SIZE)
     initial_size = MIN_CHUNK_SIZE;
 
-  new_sarray = malloc (sizeof (*new_sarray) + (initial_size - 1) * sizeof (void *));
+  new_sarray = malloc (sizeof (*new_sarray) + initial_size * sizeof (void *));
   if (!new_sarray)
     return NULL;
 
@@ -336,11 +336,9 @@ int xine_sarray_remove_ptr (xine_sarray_t *sarray, void *ptr) {
   if (sarray) {
     int ret;
     void **here = sarray->chunk, **end = here + sarray->size;
-    while (here < end) {
-      if (*here == ptr)
-        break;
+    *end = ptr;
+    while (*here != ptr)
       here++;
-    }
     if (here >= end)
       return ~0;
     ret = here - sarray->chunk;
@@ -370,12 +368,12 @@ static void _xine_sarray_insert (xine_sarray_t *sarray, void *value) {
     if (new_size < MIN_CHUNK_SIZE)
       new_size = MIN_CHUNK_SIZE;
     if (sarray->chunk == &sarray->default_chunk[0]) {
-      new_chunk = malloc (new_size * sizeof (void *));
+      new_chunk = malloc ((new_size + 1) * sizeof (void *));
       if (!new_chunk)
         return;
       memcpy (new_chunk, sarray->chunk, sarray->size * sizeof (void *));
     } else {
-      new_chunk = realloc (sarray->chunk, new_size * sizeof (void *));
+      new_chunk = realloc (sarray->chunk, (new_size + 1) * sizeof (void *));
       if (!new_chunk)
         return;
     }
