@@ -218,6 +218,8 @@ typedef struct {
 
   extra_info_t             *extra_info_base; /* used to free mem chunk */
 
+  uint32_t                  last_ei_index;
+
   int                       current_width, current_height;
   int64_t                   current_duration;
 
@@ -1438,28 +1440,43 @@ static vo_frame_t * crop_frame( xine_video_port_t *this_gen, vo_frame_t *img ) {
   return dupl;
 }
 
-static void vo_set_img_ei (vo_frame_t *img) {
+static void vo_set_img_ei (vos_t *this, vo_frame_t *img) {
   xine_stream_private_t *s = (xine_stream_private_t *)img->stream;
   const extra_info_t *ei = s->video_decoder_extra_info;
 
   if (img->pts) do {
     xine_stream_private_t *m = s->side_streams[0];
     uint32_t b, i;
-
+    /* try fast hash table. */
     i = m->video_decoder_ei_fast[((uint32_t)img->pts >> 9) & 255];
     if (img->pts == m->ei[2 + i].pts) {
+      this->last_ei_index = i;
       ei = &m->ei[2 + i].ei;
       break;
     }
-
+    /* high end deinterlacers insert filler frames from 2nd field. */
+    {
+      int64_t d;
+      i = this->last_ei_index;
+      d = img->pts - m->ei[2 + i].pts;
+      if ((d >= 0) && (d < 90000 * 3 / 4 / 24)) {
+        ei = &m->ei[2 + i].ei;
+        _x_extra_info_merge (img->extra_info, ei);
+        img->extra_info->input_time += (uint32_t)d / 90;
+        return;
+      }
+    }
+    /* fallback 1: manual search. */
     b = i = m->video_decoder_ei_index;
     do {
       if (img->pts == m->ei[2 + i].pts) {
+        this->last_ei_index = i;
         ei = &m->ei[2 + i].ei;
         break;
       }
       i = (i + _XINE_EI_RING_SIZE - 1) & (_XINE_EI_RING_SIZE - 1);
     } while (i != b);
+    /* fallback 2: old style latest ei mode. */
   } while (0);
   _x_extra_info_merge (img->extra_info, ei);
 }
@@ -1517,7 +1534,7 @@ static int vo_frame_draw (vo_frame_t *img, xine_stream_t *s) {
       }
     }
     img->stream = &stream->s;
-    vo_set_img_ei (img);
+    vo_set_img_ei (this, img);
     stream->s.metronom->got_video_frame (stream->s.metronom, img);
 #ifdef ADD_KEYFRAME_INDEX
     if (FIXME: IS_KEYFRAME (img)) {
