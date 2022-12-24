@@ -2205,7 +2205,7 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
     for (i = 0; i < OGL2_TEX_LAST; i++)
       this->tex[i]                     = 0;
     for (i = 0; i < XINE_VORAW_MAX_OVL + 1; i++)
-      thie->overlay_tex[i]             = 0;
+      this->overlay_tex[i]             = 0;
   }
   this->yuvtex.width                   = 0;
   this->yuvtex.height                  = 0;

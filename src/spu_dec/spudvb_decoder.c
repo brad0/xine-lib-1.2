@@ -1777,7 +1777,6 @@ static spu_decoder_t *dvb_spu_class_open_plugin (spu_decoder_class_t * class_gen
     this->dvbsub.regions[i].img = NULL;
     this->dvbsub.regions[i].osd = NULL;
   }
-  this->dvbsub.color_gen = 0;
 #endif
 
   sparse_array_new (&this->dvbsub.object_pos);
