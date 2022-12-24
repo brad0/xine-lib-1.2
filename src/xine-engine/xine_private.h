@@ -66,8 +66,7 @@ EXTERN_C_START
 
 static inline uint32_t xine_find_byte (const char *s, uint32_t byte) {
   const uint32_t eor = ~((byte << 24) | (byte << 16) | (byte << 8) | byte);
-  const uint32_t left = (uintptr_t)s & 3;
-  const uint32_t *p = (const uint32_t *)(s - left);
+  const uint32_t *p = (const uint32_t *)(s - ((uintptr_t)s & 3));
   static const union {
     uint8_t b[4];
     uint32_t v;
@@ -85,7 +84,7 @@ static inline uint32_t xine_find_byte (const char *s, uint32_t byte) {
     uint32_t v;
     uint8_t b[4];
   } endian = {16};
-  uint32_t w = (*p++ ^ eor) & mask[left].v;
+  uint32_t w = (*p++ ^ eor) & mask[(uintptr_t)s & 3].v;
   while (1) {
     w = w & 0x80808080 & ((w & 0x7f7f7f7f) + 0x01010101);
     if (w)

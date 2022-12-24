@@ -125,8 +125,7 @@ static inline void xine_gl_extensions_load (xine_gl_extensions_t *e, const char 
     q = p;
     /* find next spc (fast). */
     {
-      const uint32_t left = (uintptr_t)p & 3;
-      uint32_t *s = (uint32_t *)(p - left);
+      uint32_t *s = (uint32_t *)(p - ((uintptr_t)p & 3));
       static const union {
         uint8_t b[4];
         uint32_t v;
@@ -144,7 +143,7 @@ static inline void xine_gl_extensions_load (xine_gl_extensions_t *e, const char 
         uint32_t v;
         uint8_t b[4];
       } endian = {16};
-      uint32_t w = (~(*s++)) & mask[left].v;
+      uint32_t w = (~(*s++)) & mask[(uintptr_t)p & 3].v;
       while (1) {
         w = w & 0x80808080 & ((w & 0x7f7f7f7f) + 0x21212121);
         if (w)
