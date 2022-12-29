@@ -1057,6 +1057,7 @@ static audio_buffer_t *ao_out_fifo_get (aos_t *this, audio_buffer_t *buf) {
         buf->next            = NULL;
         if (this->out_fifo.first) {
           this->out_fifo.num_buffers--;
+          dry = 0;
         } else {
           this->out_fifo.add = &this->out_fifo.first;
           this->out_fifo.num_buffers = 0;
@@ -1146,7 +1147,7 @@ static audio_buffer_t *ao_out_fifo_get (aos_t *this, audio_buffer_t *buf) {
   this->out_fifo.wake_now = 0;
   pthread_mutex_unlock (&this->out_fifo.mutex);
 
-  if (dry)
+  if (dry && buf)
     xine_nbc_event ((xine_stream_private_t *)buf->stream, XINE_NBC_EVENT_AUDIO_DRY);
 
   return buf;
