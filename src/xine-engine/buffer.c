@@ -502,7 +502,11 @@ static void fifo_buffer_put (fifo_buffer_t *_fifo, buf_element_t *element) {
 
   /* try to mux spu tracks, especially separate ones. */
   type = (uint32_t)element->type >> 24;
-  if (type == (BUF_CONTROL_BASE >> 24)) {
+  /* ARGH: vdr-libxineoutput sets up its own pool, which we use to detect it here.
+   * our multiplex hack does not break vdr entirely, but it causes the last video image
+   * to keep showing after a switch from TV to Radio for some reason.
+   * lets try and hope that turning off the hack does not break dvb subtitles then. */
+  if ((element->free_buffer != buffer_pool_free) || (type == (BUF_CONTROL_BASE >> 24))) {
     /* always add ctrl stuff fence at the end. */
     element->next = NULL;
     next = fifo->b.last ? &fifo->b.last->next : &fifo->b.first;
