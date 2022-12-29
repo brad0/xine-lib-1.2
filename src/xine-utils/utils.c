@@ -1172,11 +1172,16 @@ size_t xine_fast_string_need (size_t max_strlen) {
 }
 
 char *xine_fast_string_init (char *buf, size_t bsize) {
+  union {
+    char *b;
+    uint32_t *u;
+  } u;
   uint32_t *fs;
 
   if (!buf || (bsize < XFST_MIN_SIZE))
     return NULL;
-  fs = (uint32_t *)(((uintptr_t)buf + 3 * 4 + XFST_ALIGN - 1) & ~(XFST_ALIGN - 1));
+  u.b = (char *)(((uintptr_t)buf + 3 * 4 + XFST_ALIGN - 1) & ~(XFST_ALIGN - 1));
+  fs = u.u;
   fs[-3] = (char *)fs - buf;
   fs[-2] = (bsize - fs[-3] - 2) | 0x80000000;
   fs[-1] = 0;
@@ -1185,13 +1190,21 @@ char *xine_fast_string_init (char *buf, size_t bsize) {
 }
 
 size_t xine_fast_string_max (char *fast_string) {
-  uint32_t *fs = (uint32_t *)fast_string;
+  const union {
+    char *b;
+    uint32_t *u;
+  } u = { fast_string };
+  uint32_t *fs = u.u;
 
   return fs ? (fs[-2] & 0x7fffffff) : 0;
 }
 
 char *xine_fast_string_set (char *fast_string, const char *text, size_t tsize) {
-  uint32_t *fs = (uint32_t *)fast_string;
+  const union {
+    char *b;
+    uint32_t *u;
+  } u = { fast_string };
+  uint32_t *fs = u.u;
 
   if (fs) {
     if (fs[-2] & 0x80000000) {
@@ -1236,10 +1249,14 @@ char *xine_fast_string_set (char *fast_string, const char *text, size_t tsize) {
 
 int xine_fast_string_cmp (char *fast_string1, char *fast_string2) {
   const union {
+    char *b;
+    uint32_t *u;
+  } u1 = { fast_string1 }, u2 = { fast_string2 };
+  const union {
     uint32_t v;
     char *is_little;
   } endian = {1};
-  uint32_t *fs1 = (uint32_t *)fast_string1, *fs2 = (uint32_t *)fast_string2, *test1 = fs1, *test2 = fs2;
+  uint32_t *fs1 = u1.u, *fs2 = u2.u, *test1 = fs1, *test2 = fs2;
   uint32_t end = fs1[-1] + 1, v1, v2;
 
   fs1[end >> 2] |= _xine_fast_string_mask[end & 3].v;
@@ -1258,11 +1275,16 @@ int xine_fast_string_cmp (char *fast_string1, char *fast_string2) {
 }
 
 void xine_fast_string_free (char **fast_string) {
+  union {
+    char *b;
+    uint32_t *u;
+  } u;
   uint32_t *fs;
 
   if (!fast_string)
     return;
-  fs = (uint32_t *)*fast_string;
+  u.b = *fast_string;
+  fs = u.u;
   if (!fs)
     return;
   *fast_string = NULL;
@@ -1284,7 +1306,6 @@ xine_fast_text_t *xine_fast_text_load (const char *filename, size_t max_size) {
   size_t filesize;
   FILE *f;
   xine_fast_text_t *xft;
-  uint8_t *mem;
   uint32_t *w;
 
   if (!filename) {
@@ -1311,13 +1332,12 @@ xine_fast_text_t *xine_fast_text_load (const char *filename, size_t max_size) {
 
   if (filesize > max_size)
     filesize = max_size;
-  mem = malloc (sizeof (*xft) + ((filesize + 3) & ~3));
-  if (!mem) {
+  xft = malloc (sizeof (*xft) + ((filesize + 3) & ~3));
+  if (!xft) {
     fclose (f);
     errno = ENOMEM;
     return NULL;
   }
-  xft = (xine_fast_text_t *)mem;
   xft->scan_here = 0;
   xft->line_start = 0;
   xft->flags = 0;
@@ -1411,6 +1431,10 @@ typedef struct {
 } _xine_ref_string_head_t;
 
 static _xine_ref_string_head_t *_xine_ref_string_head (char *s) {
+  union {
+    char *b;
+    _xine_ref_string_head_t *r;
+  } u;
   const union {
     uint8_t b[4];
     uint32_t v;
@@ -1419,7 +1443,8 @@ static _xine_ref_string_head_t *_xine_ref_string_head (char *s) {
 
   if (((uintptr_t)s & 7) != 4)
     return NULL;
-  h = (_xine_ref_string_head_t *)s - 1;
+  u.b = s;
+  h = u.r - 1;
   if (h->magic != _magic.v)
     return NULL;
   return h;

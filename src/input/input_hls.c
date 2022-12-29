@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2021 the xine project
+ * Copyright (C) 2020-2022 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -727,7 +727,10 @@ static int hls_input_load_list (hls_input_plugin_t *this) {
     uint32_t fragsize = ~0u;
     /* fragment list */
     {
-      uint8_t *mem;
+      union {
+        uint64_t *u64;
+        uint32_t *u32;
+      } mem;
       uint32_t n = 0;
       while (1) {
         hls_skip_newline_spc (&lend);
@@ -739,12 +742,12 @@ static int hls_input_load_list (hls_input_plugin_t *this) {
       }
       if (n == 0)
         return 0;
-      mem = malloc ((n + 3) * (sizeof (*this->frag.input_offs) + sizeof (this->frag.mrl_offs)));
-      if (!mem)
+      mem.u64 = malloc ((n + 3) * (sizeof (*this->frag.input_offs) + sizeof (this->frag.mrl_offs)));
+      if (!mem.u64)
         return 0;
-      this->frag.input_offs = (uint64_t *)mem;
-      mem += (n + 3) * sizeof (*this->frag.input_offs);
-      this->frag.mrl_offs = (uint32_t *)mem;
+      this->frag.input_offs = mem.u64;
+      mem.u64 += n + 3;
+      this->frag.mrl_offs = mem.u32;
     }
     this->frag.mrl_offs[0] = 0;
     this->frag.mrl_offs[1] = 0;

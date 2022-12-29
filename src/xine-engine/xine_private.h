@@ -64,9 +64,18 @@
 
 EXTERN_C_START
 
+/* NOTE: casting char * to int * requires a higher alignment (1 -> 4)
+ * on some machines. on x86, this merely gives a little speedup.
+ * gcc -Wcast-align only warns in the former case.
+ * clang seems to warn always, even if the code clearly shows that
+ * the address _is_ aligned. lets try another kind of hack. */
 static inline uint32_t xine_find_byte (const char *s, uint32_t byte) {
   const uint32_t eor = ~((byte << 24) | (byte << 16) | (byte << 8) | byte);
-  const uint32_t *p = (const uint32_t *)(s - ((uintptr_t)s & 3));
+  const union {
+    const char *b;
+    const uint32_t *u;
+  } u = { s - ((uintptr_t)s & 3) };
+  const uint32_t *p = u.u;
   static const union {
     uint8_t b[4];
     uint32_t v;

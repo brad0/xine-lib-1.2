@@ -125,7 +125,11 @@ static inline void xine_gl_extensions_load (xine_gl_extensions_t *e, const char 
     q = p;
     /* find next spc (fast). */
     {
-      uint32_t *s = (uint32_t *)(p - ((uintptr_t)p & 3));
+      const union {
+        unsigned char *b;
+        uint32_t *u;
+      } u = { p - ((uintptr_t)p & 3) };
+      uint32_t *s = u.u;
       static const union {
         uint8_t b[4];
         uint32_t v;
