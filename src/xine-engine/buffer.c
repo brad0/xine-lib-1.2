@@ -48,18 +48,45 @@
 #include <xine/xine_internal.h>
 #include "xine_private.h"
 
+/** TJ. WARNING: vdr-libxineoutput is a real mess. It does allocate some fifo_buffer_t's
+ *  on its own (not via _x_fifo_buffer_new ()). That public struct grew with libxine
+ *  version, and vdr-libxineoutput is not necessarily rebuilt after a libxine update.
+ *  Even worse, vdr-libxineoutput does copy some of the method pointers from a sane
+ *  native fifo_buffer_t (eg stream->video_fifo).
+ *  Even worser, vdr-libxineoutput mixes native bufs (buf->free_buffer == buffer_pool_free)
+ *  with custom ones.
+ *  Lets try to make a nativity detection here.
+ *  PS: real reason for this issue probably is a wrong libxine version test in
+ *  xineliboutput/xine_input_vdr.c:
+ *  #if XINE_VERSION_CODE < 10190
+ *  #  define fifo_buffer_new(stream, n, s) _x_fifo_buffer_new(n, s)
+ *  #else
+ *  [upward incompatible emulation here...]
+ *  #endif
+ *  The "<" should have been ">=" I think. */
+
 typedef struct {
   fifo_buffer_t   b;
 
+  uint32_t       *fds;
   buf_element_t **last_add[2];
 } _fifo_buffer_t;
+
+static void _fifo_mark_native (_fifo_buffer_t *fifo) {
+  fifo->fds = &fifo->b.fifo_data_size;
+}
+
+static int _fifo_is_native (_fifo_buffer_t *fifo) {
+  return fifo->fds == &fifo->b.fifo_data_size;
+}
 
 static void _fifo_mux_init (_fifo_buffer_t *fifo) {
   fifo->last_add[0] = fifo->last_add[1] = &fifo->b.first;
 }
 
 static void _fifo_mux_last (_fifo_buffer_t *fifo) {
-  fifo->last_add[0] = fifo->last_add[1] = fifo->b.last ? &fifo->b.last->next : &fifo->b.first;
+  if (_fifo_is_native (fifo))
+    fifo->last_add[0] = fifo->last_add[1] = fifo->b.last ? &fifo->b.last->next : &fifo->b.first;
 }
 
 /* The large buffer feature.
@@ -313,8 +340,12 @@ static buf_element_t *_buffer_pool_size_alloc (_fifo_buffer_t *fifo, int n) {
 
 static buf_element_t *buffer_pool_size_alloc (fifo_buffer_t *_fifo, size_t size) {
   _fifo_buffer_t *fifo = (_fifo_buffer_t *)_fifo;
-  int n = size ? ((int)size + fifo->b.buffer_pool_buf_size - 1) / fifo->b.buffer_pool_buf_size : 1;
+  int n;
 
+  if (!_fifo_is_native (fifo))
+    return fifo->b.buffer_pool_alloc (&fifo->b);
+
+  n = size ? ((int)size + fifo->b.buffer_pool_buf_size - 1) / fifo->b.buffer_pool_buf_size : 1;
   if (n > (fifo->b.buffer_pool_capacity >> 2))
     n = fifo->b.buffer_pool_capacity >> 2;
   pthread_mutex_lock (&fifo->b.buffer_pool_mutex);
@@ -344,9 +375,12 @@ static buf_element_t *buffer_pool_alloc (fifo_buffer_t *_fifo) {
 
   buf = (be_ei_t *)fifo->b.buffer_pool_top;
   fifo->b.buffer_pool_top = buf->elem.next;
-  i = buf->nbufs - 1;
-  if (i > 0)
-    buf[1].nbufs = i;
+  if (_fifo_is_native (fifo)) {
+    i = buf->nbufs - 1;
+    if (i > 0)
+      buf[1].nbufs = i;
+    buf->nbufs = 1;
+  }
   fifo->b.buffer_pool_num_free--;
 
   pthread_mutex_unlock (&fifo->b.buffer_pool_mutex);
@@ -357,7 +391,6 @@ static buf_element_t *buffer_pool_alloc (fifo_buffer_t *_fifo) {
   buf->elem.size = 0;
   buf->elem.max_size = fifo->b.buffer_pool_buf_size;
   buf->elem.decoder_flags = 0;
-  buf->nbufs = 1;
   memset (buf->elem.decoder_info, 0, sizeof (buf->elem.decoder_info));
   memset (buf->elem.decoder_info_ptr, 0, sizeof (buf->elem.decoder_info_ptr));
   _x_extra_info_reset (buf->elem.extra_info);
@@ -380,6 +413,9 @@ static buf_element_t *buffer_pool_realloc (buf_element_t *buf, size_t new_size) 
   fifo = (_fifo_buffer_t *)old_buf->elem.source;
   if (!fifo)
     return NULL;
+
+  if (!_fifo_is_native (fifo))
+    return fifo->b.buffer_pool_alloc (&fifo->b);
 
   n = ((int)new_size + fifo->b.buffer_pool_buf_size - 1) / fifo->b.buffer_pool_buf_size;
   /* limit size to keep pool fluent */
@@ -448,9 +484,12 @@ static buf_element_t *buffer_pool_try_alloc (fifo_buffer_t *_fifo) {
   }
 
   fifo->b.buffer_pool_top = buf->elem.next;
-  i = buf->nbufs - 1;
-  if (i > 0)
-    buf[1].nbufs = i;
+  if (_fifo_is_native (fifo)) {
+    i = buf->nbufs - 1;
+    if (i > 0)
+      buf[1].nbufs = i;
+    buf->nbufs = 1;
+  }
   fifo->b.buffer_pool_num_free--;
   pthread_mutex_unlock (&fifo->b.buffer_pool_mutex);
 
@@ -460,7 +499,6 @@ static buf_element_t *buffer_pool_try_alloc (fifo_buffer_t *_fifo) {
   buf->elem.size = 0;
   buf->elem.max_size = fifo->b.buffer_pool_buf_size;
   buf->elem.decoder_flags = 0;
-  buf->nbufs = 1;
   memset (buf->elem.decoder_info, 0, sizeof (buf->elem.decoder_info));
   memset (buf->elem.decoder_info_ptr, 0, sizeof (buf->elem.decoder_info_ptr));
   _x_extra_info_reset (buf->elem.extra_info);
@@ -502,11 +540,18 @@ static void fifo_buffer_put (fifo_buffer_t *_fifo, buf_element_t *element) {
 
   /* try to mux spu tracks, especially separate ones. */
   type = (uint32_t)element->type >> 24;
-  /* ARGH: vdr-libxineoutput sets up its own pool, which we use to detect it here.
+  /* ARGH: vdr-libxineoutput sets up its own pools and fifos.
    * our multiplex hack does not break vdr entirely, but it causes the last video image
    * to keep showing after a switch from TV to Radio for some reason.
    * lets try and hope that turning off the hack does not break dvb subtitles then. */
-  if ((element->free_buffer != buffer_pool_free) || (type == (BUF_CONTROL_BASE >> 24))) {
+  if (!_fifo_is_native (fifo)) {
+    element->next = NULL;
+    if (fifo->b.first) {
+      fifo->b.first->next = fifo->b.last = element;
+    } else {
+      fifo->b.first = fifo->b.last = element;
+    }
+  } else if (type == (BUF_CONTROL_BASE >> 24)) {
     /* always add ctrl stuff fence at the end. */
     element->next = NULL;
     next = fifo->b.last ? &fifo->b.last->next : &fifo->b.first;
@@ -581,6 +626,13 @@ static void fifo_buffer_insert (fifo_buffer_t *_fifo, buf_element_t *element) {
   if( !fifo->b.last )
     fifo->b.last = element;
 
+  if (_fifo_is_native (fifo)) {
+    if (fifo->last_add[0] == &fifo->b.first)
+      fifo->last_add[0] = &element->next;
+    if (fifo->last_add[1] == &fifo->b.first)
+      fifo->last_add[1] = &element->next;
+  }
+
   if (element->free_buffer == buffer_pool_free) {
     be_ei_t *beei = (be_ei_t *)element;
     fifo->b.fifo_size += beei->nbufs;
@@ -625,10 +677,12 @@ static buf_element_t *fifo_buffer_get (fifo_buffer_t *_fifo) {
   if (!(fifo->b.first = buf->next))
     fifo->b.last = NULL;
   buf->next = NULL;
-  if (fifo->last_add[0] == &buf->next)
-    fifo->last_add[0] = &fifo->b.first;
-  if (fifo->last_add[1] == &buf->next)
-    fifo->last_add[1] = &fifo->b.first;
+  if (_fifo_is_native (fifo)) {
+    if (fifo->last_add[0] == &buf->next)
+      fifo->last_add[0] = &fifo->b.first;
+    if (fifo->last_add[1] == &buf->next)
+      fifo->last_add[1] = &fifo->b.first;
+  }
 
   if (buf->free_buffer == buffer_pool_free) {
     be_ei_t *beei = (be_ei_t *)buf;
@@ -684,10 +738,12 @@ static buf_element_t *fifo_buffer_tget (fifo_buffer_t *_fifo, xine_ticket_t *tic
   if (!(fifo->b.first = buf->next))
     fifo->b.last = NULL;
   buf->next = NULL;
-  if (fifo->last_add[0] == &buf->next)
-    fifo->last_add[0] = &fifo->b.first;
-  if (fifo->last_add[1] == &buf->next)
-    fifo->last_add[1] = &fifo->b.first;
+  if (_fifo_is_native (fifo)) {
+    if (fifo->last_add[0] == &buf->next)
+      fifo->last_add[0] = &fifo->b.first;
+    if (fifo->last_add[1] == &buf->next)
+      fifo->last_add[1] = &fifo->b.first;
+  }
 
   if (buf->free_buffer == buffer_pool_free) {
     be_ei_t *beei = (be_ei_t *)buf;
@@ -880,7 +936,8 @@ static void fifo_buffer_dispose (fifo_buffer_t *_fifo) {
     return;
 
   _fifo_buffer_all_clear (fifo);
-  xine_free_aligned (fifo->b.buffer_pool_base);
+  if (_fifo_is_native (fifo))
+    xine_free_aligned (fifo->b.buffer_pool_base);
   pthread_mutex_destroy (&fifo->b.mutex);
   pthread_cond_destroy (&fifo->b.not_empty);
   pthread_mutex_destroy (&fifo->b.buffer_pool_mutex);
@@ -1015,9 +1072,10 @@ static void fifo_unregister_get_cb (fifo_buffer_t *_fifo,
  */
 fifo_buffer_t *_x_fifo_buffer_new (int num_buffers, uint32_t buf_size) {
   _fifo_buffer_t *fifo;
-  int            i;
-  unsigned char *multi_buffer;
-  be_ei_t       *beei;
+  union {
+    be_ei_t       *beei;
+    unsigned char *b;
+  } multi_buffer;
 
   fifo = calloc (1, sizeof (*fifo));
   if (!fifo)
@@ -1039,11 +1097,15 @@ fifo_buffer_t *_x_fifo_buffer_new (int num_buffers, uint32_t buf_size) {
   fifo->b.get_cb_data[0]          = NULL;
   fifo->b.put_cb_data[0]          = NULL;
 #endif
+  _fifo_mark_native (fifo);
   _fifo_mux_init (fifo);
 
+  if (num_buffers <= 0)
+    num_buffers = 1;
+  buf_size = (buf_size + 31) & ~31u;
   /* printf ("Allocating %d buffers of %ld bytes in one chunk\n", num_buffers, (long int) buf_size); */
-  multi_buffer = xine_mallocz_aligned (num_buffers * (buf_size + sizeof (be_ei_t)));
-  if (!multi_buffer) {
+  multi_buffer.beei = xine_mallocz_aligned (num_buffers * (buf_size + sizeof (be_ei_t)));
+  if (!multi_buffer.beei) {
     free (fifo);
     return NULL;
   }
@@ -1067,7 +1129,6 @@ fifo_buffer_t *_x_fifo_buffer_new (int num_buffers, uint32_t buf_size) {
   pthread_cond_init (&fifo->b.not_empty, NULL);
 
   /* init buffer pool */
-
   pthread_mutex_init (&fifo->b.buffer_pool_mutex, NULL);
   pthread_cond_init (&fifo->b.buffer_pool_cond_not_empty, NULL);
 
@@ -1081,23 +1142,30 @@ fifo_buffer_t *_x_fifo_buffer_new (int num_buffers, uint32_t buf_size) {
 
   fifo->b.buffer_pool_large_wait  = LARGE_NUM;
 
-  fifo->b.buffer_pool_base = multi_buffer;
-  beei = (be_ei_t *)(multi_buffer + num_buffers * buf_size);
-  fifo->b.buffer_pool_top  = &beei->elem;
-  beei->nbufs = num_buffers;
+  {
+    unsigned char *mem = multi_buffer.b;
+    be_ei_t *beei, *end;
 
-  for (i = 0; i < num_buffers; i++) {
-    beei->elem.mem         = multi_buffer;
-    multi_buffer          += buf_size;
-    beei->elem.max_size    = buf_size;
-    beei->elem.free_buffer = buffer_pool_free;
-    beei->elem.source      = fifo;
-    beei->elem.extra_info  = &beei->ei;
-    beei->elem.next        = &(beei + 1)->elem;
-    beei++;
+    fifo->b.buffer_pool_base = mem;
+    multi_buffer.b += num_buffers * buf_size;
+    beei = multi_buffer.beei;
+    end = beei + num_buffers;
+    fifo->b.buffer_pool_top  = &beei->elem;
+    beei->nbufs = num_buffers;
+
+    do {
+      beei->elem.mem         = mem;
+      mem                   += buf_size;
+      beei->elem.max_size    = buf_size;
+      beei->elem.free_buffer = buffer_pool_free;
+      beei->elem.source      = fifo;
+      beei->elem.extra_info  = &beei->ei;
+      beei->elem.next        = &beei[1].elem;
+      beei++;
+    } while (beei < end);
+
+    beei[-1].elem.next = NULL;
   }
-
-  (beei - 1)->elem.next = NULL;
 
   return &fifo->b;
 }
@@ -1114,17 +1182,13 @@ fifo_buffer_t *_x_dummy_fifo_buffer_new (int num_buffers, uint32_t buf_size) {
   return this;
 }
 
-void _x_free_buf_elements(buf_element_t *head) {
+void _x_free_buf_elements (buf_element_t *head) {
+  buf_element_t *here, *next;
 
-  if (head) {
-    buf_element_t  *cur, *next;
-
-    cur = head;
-    while (cur) {
-      next = cur->next;
-      cur->free_buffer(cur);
-      cur = next;
-    }
+  for (here = head; here; here = next) {
+    next = here->next;
+    here->next = NULL;
+    here->free_buffer (here);
   }
 }
 
