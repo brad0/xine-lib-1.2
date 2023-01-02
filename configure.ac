@@ -635,6 +635,59 @@ my_shared_lib_postfix=""
 AC_CHECK_LIB([:libz.so], [inflateEnd], [my_shared_lib_prefix=":lib"; my_shared_lib_postfix=".so"])
 AC_DEFUN([MY_SHARED_LIB_NAME], ["$my_shared_lib_prefix""$1""$my_shared_lib_postfix"])
 
+dnl __builtin_expect
+AC_MSG_CHECKING([for __builtin_expect])
+AC_LINK_IFELSE([AC_LANG_PROGRAM([[
+#include <stdio.h>
+#include <stdint.h>
+  ]],[[
+  const char *s = "this is a test.";
+  if (__builtin_expect ((uintptr_t)s & 3, 0))
+    printf ("string is unaligned.\n");
+  ]])],
+  [my_builtin_expect=yes], [my_builtin_expect=no])
+AC_MSG_RESULT([$my_builtin_expect])
+if test x"$my_builtin_expect" = x"yes" ; then
+  AC_DEFINE([TEST_LIKELY(_test,_likely_result)],[__builtin_expect (_test, _likely_result)],[Define to a working __builtin_expect.])
+else
+  AC_DEFINE([TEST_LIKELY(_test,_likely_result)],[(_test)],[Define to a working __builtin_expect.])
+fi
+
+dnl __builtin_assume_aligned
+AC_MSG_CHECKING([for available __builtin_assume_aligned arguments])
+my_builtin_assume_aligned_args=0
+AC_LINK_IFELSE([AC_LANG_PROGRAM([[
+#include <stdint.h>
+  ]],[[
+  const char *s = "this is a test.";
+  int *i = __builtin_assume_aligned (s - ((uintptr_t)s & 3), 4);
+  ]])],
+  [my_builtin_assume_aligned_args=2], [my_builtin_assume_aligned_args=0])
+if test $my_builtin_assume_aligned_args -gt 1 ; then
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[
+#include <stdint.h>
+    ]],[[
+  const char *s = "this is a test.";
+  int *i = __builtin_assume_aligned (s - ((uintptr_t)s & 3), 8, 4);
+    ]])],
+    [my_builtin_assume_aligned_args=3], [])
+fi
+AC_MSG_RESULT([$my_builtin_assume_aligned_args])
+if test $my_builtin_assume_aligned_args -gt 1 ; then
+  AC_DEFINE([ASSUME_ALIGNED_2(_ptr,_align)],[__builtin_assume_aligned (_ptr, _align)],
+    [Define to a __builtin_assume_aligned with 2 args.])
+else
+  AC_DEFINE([ASSUME_ALIGNED_2(_ptr,_align)],[(_ptr)],
+    [Define to a __builtin_assume_aligned with 2 args.])
+fi
+if test $my_builtin_assume_aligned_args -gt 2 ; then
+  AC_DEFINE([ASSUME_ALIGNED_3(_ptr,_align,_offs)],[__builtin_assume_aligned (_ptr, _align, _offs)],
+    [Define to a __builtin_assume_aligned with 3 args.])
+else
+  AC_DEFINE([ASSUME_ALIGNED_3(_ptr,_align,_offs)],[(_ptr)],
+    [Define to a __builtin_assume_aligned with 3 args.])
+fi
+
 dnl MY_CHECK_CPP_DEFINED - Check for a single (pre)#defined cpp macro.
 dnl Usage: MY_CHECK_CPP_DEFINED([name], [action-if-defined], [action-if-not-defined])
 AC_DEFUN([MY_CHECK_CPP_DEFINED], [
@@ -1709,4 +1762,3 @@ mv -f libtool.tmp libtool
 chmod +x libtool
 
 XINE_LIB_SUMMARY
-
