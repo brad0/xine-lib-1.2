@@ -48,22 +48,23 @@
 #include <xine/xine_internal.h>
 #include "xine_private.h"
 
-/** TJ. WARNING: vdr-libxineoutput is a real mess. It does allocate some fifo_buffer_t's
- *  on its own (not via _x_fifo_buffer_new ()). That public struct grew with libxine
- *  version, and vdr-libxineoutput is not necessarily rebuilt after a libxine update.
- *  Even worse, vdr-libxineoutput does copy some of the method pointers from a sane
- *  native fifo_buffer_t (eg stream->video_fifo).
- *  Even worser, vdr-libxineoutput mixes native bufs (buf->free_buffer == buffer_pool_free)
- *  with custom ones.
- *  Lets try to make a nativity detection here.
- *  PS: real reason for this issue probably is a wrong libxine version test in
- *  xineliboutput/xine_input_vdr.c:
- *  #if XINE_VERSION_CODE < 10190
- *  #  define fifo_buffer_new(stream, n, s) _x_fifo_buffer_new(n, s)
- *  #else
- *  [upward incompatible emulation here...]
- *  #endif
- *  The "<" should have been ">=" I think. */
+/** TJ. NOTE:
+ *  vdr-libxineoutput issue #1:
+ *  some versions of vdr-libxineoutput use their own replacement of _x_fifo_buffer_new ().
+ *  this involves use of an incomplete fifo_buffer_t with our native methods copied
+ *  from stream->video_fifo. test for nativity, and fall back to very old behaviour if not.
+ *  vdr-libxineoutput issue #2:
+ *  we will get some custom buf types, most notably
+ *  0x0f010000 CONTROL_BUF_BLANK
+ *  0x05010000 BUF_NETWORK_BLOCK
+ *  0x05020000 BUF_LOCAL_BLOCK
+ *  make sure to treat them like control bufs which keeps put order. */
+
+static const uint8_t _fifo_buf_type_index[256] = {
+  [BUF_AUDIO_BASE >> 24] = 1,
+  [BUF_VIDEO_BASE >> 24] = 1,
+  [BUF_SPU_BASE >> 24] = 2
+};
 
 typedef struct {
   fifo_buffer_t   b;
@@ -539,11 +540,7 @@ static void fifo_buffer_put (fifo_buffer_t *_fifo, buf_element_t *element) {
     fifo->b.put_cb[i] (&fifo->b, element, fifo->b.put_cb_data[i]);
 
   /* try to mux spu tracks, especially separate ones. */
-  type = (uint32_t)element->type >> 24;
-  /* ARGH: vdr-libxineoutput sets up its own pools and fifos.
-   * our multiplex hack does not break vdr entirely, but it causes the last video image
-   * to keep showing after a switch from TV to Radio for some reason.
-   * lets try and hope that turning off the hack does not break dvb subtitles then. */
+  type = _fifo_buf_type_index[(uint32_t)element->type >> 24];
   if (!_fifo_is_native (fifo)) {
     element->next = NULL;
     if (fifo->b.first) {
@@ -551,8 +548,8 @@ static void fifo_buffer_put (fifo_buffer_t *_fifo, buf_element_t *element) {
     } else {
       fifo->b.first = fifo->b.last = element;
     }
-  } else if (type == (BUF_CONTROL_BASE >> 24)) {
-    /* always add ctrl stuff fence at the end. */
+  } else if (type == 0) {
+    /* always add ctrl and custom stuff fence at the end. */
     element->next = NULL;
     next = fifo->b.last ? &fifo->b.last->next : &fifo->b.first;
     *next = element;
@@ -562,7 +559,7 @@ static void fifo_buffer_put (fifo_buffer_t *_fifo, buf_element_t *element) {
     /* keep order within same type group.
      * look from last add in this group. if there are more bufs,
      * they must be from the other group - no need to test again. */
-    type = (type == (BUF_SPU_BASE >> 24)) ? 1 : 0;
+    type--;
     next = fifo->last_add[type];
     if (element->pts) {
       /* allow a second of overlap to compensate for frame reordering. */
