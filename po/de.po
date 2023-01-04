@@ -1019,7 +1019,7 @@ msgstr ""
 #: src/combined/ffmpeg/ff_audio_decoder.c
 #, c-format
 msgid "ffmpeg_audio_dec: trying to open null codec\n"
-msgstr "ffmpeg_audio_dec: Besuche NULl-Codec zu öffnen\n"
+msgstr "ffmpeg_audio_dec: Versuche NULl-Codec zu öffnen\n"
 
 #: src/combined/ffmpeg/ff_audio_decoder.c
 #, c-format
