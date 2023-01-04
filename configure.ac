@@ -351,10 +351,6 @@ AC_CHECK_HEADERS([libgen.h malloc.h netdb.h pwd.h stdbool.h ucontext.h])
 AC_CHECK_HEADERS([sys/ioctl.h sys/mixer.h sys/mman.h sys/param.h sys/socket.h sys/times.h sys/wait.h sys/sysmacros.h])
 AC_CHECK_HEADERS([arpa/inet.h netinet/in.h])
 
-dnl This is duplicative due to AC_HEADER_STDC, but src/input/vcd stuff needs to
-dnl have HAVE_STDIO_H defined, or it won't compile.
-AC_CHECK_HEADERS([stdio.h])
-
 dnl cdrom ioctls (common for dvdnav and vcd)
 case "$host_os" in
     linux*)
