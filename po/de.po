@@ -1,12 +1,14 @@
 # German xine-lib.po file.
 # Copyright (C) 2002-2018 Free Software Foundation, Inc.
 # Jens Gutzeit <jens.gutzeit@web.de>, 2002.
+# Torsten Jager <t.jager@gmx.de>, 2023."
+# Ronald Stroethoff <stroet43@zonnet.nl>, 2023.
 #
 msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.2.2\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2022-11-02 20:48+0100\n"
+"POT-Creation-Date: 2023-01-04 13:42+0100\n"
 "PO-Revision-Date: 2007-04-18 11:00+0200\n"
 "Last-Translator: Torsten Jager <t.jager@gmx.de>\n"
 "Language-Team: German <de@li.org>\n"
@@ -4422,6 +4424,20 @@ msgstr "DVD/VOB Untertitel-Dekoder"
 msgid "DVB subtitle decoder plugin"
 msgstr "DVB Untertitel Decoder"
 
+#: src/spu_dec/spudvb_decoder.c src/spu_dec/sputext_demuxer.c
+msgid "default duration of subtitle display in seconds"
+msgstr "Standardzeitspanne in Sekunden bis zum Ausblenden des Untertitels"
+
+#: src/spu_dec/spudvb_decoder.c src/spu_dec/sputext_demuxer.c
+msgid ""
+"Some subtitle formats do not explicitly give a duration for each subtitle. "
+"For these, you can set a default duration here. Setting to zero will result "
+"in the subtitle being shown until the next one takes over."
+msgstr ""
+"Einige Untertitel sagen nicht genau wie lange sie sichtbar sein sollen. "
+"Dafür können Sie hier eine Standardzeitspanne angeben. Null bedeutet \"so "
+"lange zeigen bis der nächste Untertitel erscheint\"."
+
 #: src/spu_dec/sputext_decoder.c
 msgid "external subtitle decoder plugin"
 msgstr "Dekoder für externe Untertitel"
@@ -4503,21 +4519,6 @@ msgstr ""
 #: src/spu_dec/sputext_demuxer.c
 msgid "sputext demuxer plugin"
 msgstr "Untertitel-Demultiplexer"
-
-#: src/spu_dec/sputext_demuxer.c
-msgid "default duration of subtitle display in seconds"
-msgstr "Standardzeitspanne in Sekunden bis zum Ausblenden des Untertitels"
-
-#: src/spu_dec/sputext_demuxer.c
-msgid ""
-"Some subtitle formats do not explicitly give a duration for each subtitle. "
-"For these, you can set a default duration here. Setting to zero will result "
-"in the subtitle being shown until the next one takes over."
-msgstr ""
-"Einige Untertitelformate geben keine explizite Dauer für die Untertitel an. "
-"Für diese kann eine Standardzeitspanne angegeben werden. Wird Null "
-"angegeben, werden die Untertitel solange angezeigt, bis sie vom nächsten "
-"ersetzt werden."
 
 #: src/spu_dec/xine_cc_decoder.c
 msgid "display closed captions in MPEG-2 streams"
