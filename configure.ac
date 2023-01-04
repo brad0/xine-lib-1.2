@@ -1,4 +1,4 @@
-AC_PREREQ(2.59)
+AC_PREREQ([2.59])
 
 m4_include([m4/objc.m4])
 
@@ -8,7 +8,7 @@ dnl AC_INIT so that XINE_VERSION_SPEC, which is an m4 macro, is available.
 m4_esyscmd([./version.sh])
 
 dnl Initialize autoconf, autoheader, and automake
-AC_INIT([xine-lib], XINE_VERSION_SPEC, [xine-bugs@lists.sourceforge.net])
+AC_INIT([xine-lib],[XINE_VERSION_SPEC],[xine-bugs@lists.sourceforge.net])
 AM_INIT_AUTOMAKE([1.11 -Wall])
 AC_CONFIG_SRCDIR([src/xine-engine/xine.c])
 AC_CONFIG_MACRO_DIR([m4])
