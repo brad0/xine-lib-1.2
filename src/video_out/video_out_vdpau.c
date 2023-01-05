@@ -496,7 +496,7 @@ static void _vdpau_feature_names (char *buf, size_t bsize, uint32_t features) {
   char *p = buf, *e = buf + bsize;
   uint32_t u, bit;
 
-  for (u = 0, bit = 1; u < 32; u++, bit <<= 1) {
+  for (u = 0, bit = 1; u < sizeof(vdpau_feature_list)/sizeof(vdpau_feature_list[0]); u++, bit <<= 1) {
     if (features & bit)
       p += snprintf (p, e - p, "%s ", vdpau_feature_list[u].name);
   }
