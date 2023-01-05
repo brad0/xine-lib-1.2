@@ -88,7 +88,7 @@ static int probe_aac_file (xine_stream_t *stream, input_plugin_t *input, demux_a
 
   /* Check if there's an ID3v2 tag at the start */
   data_start = xine_parse_id3v2_tag (stream, input);
-  lprintf("Getting a buffer of size %u\n", sizeof (buf));
+  lprintf("Getting a buffer of size %zu\n", sizeof (buf));
   bsize = _x_demux_read_stream_header (stream, input, buf, sizeof (buf));
   if (bsize < 10)
     return -1;

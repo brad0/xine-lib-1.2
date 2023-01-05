@@ -430,7 +430,7 @@ static int faad_open_dec (faad_decoder_t *this) {
     return 1;
   }
 
-  lprintf ("NeAACDecInit() returned rate=%lu channels=%d (res=%d)\n", this->rate, this->num_channels, res);
+  lprintf ("NeAACDecInit() returned rate=%u channels=%u (res=%d)\n", this->rate, this->num_channels, res);
   return 0;
 }
 
@@ -606,7 +606,7 @@ static void faad_decode_audio ( faad_decoder_t *this, int end_frame ) {
         this->num_channels = this->faac_finfo.channels;
         this->rate = this->faac_finfo.samplerate;
 
-        lprintf("NeAACDecDecode() returned rate=%lu channels=%d used=%d\n",
+        lprintf("NeAACDecDecode() returned rate=%u channels=%u used=%d\n",
                 this->rate, this->num_channels, used);
 
         faad_close_output (this);
