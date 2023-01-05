@@ -1382,7 +1382,7 @@ static input_plugin_t *mpd_input_get_instance (input_class_t *cls_gen, xine_stre
   this->input_plugin.dispose            = mpd_input_dispose;
   this->input_plugin.input_class        = &cls->input_class;
 
-  this->nbc = stream ? xine_nbc_init (stream) : NULL;
+  this->nbc = xine_nbc_init (stream);
 
   return &this->input_plugin;
 }
