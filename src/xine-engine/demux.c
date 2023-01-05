@@ -598,6 +598,7 @@ int _x_demux_start_thread (xine_stream_t *s) {
                "demux: can't create new thread (%s)\n", strerror(err));
       stream->demux.thread_running = 0;
       stream->demux.thread_created = 0;
+      pthread_mutex_unlock (&stream->demux.lock);
       return -1;
     }
   }
