@@ -165,7 +165,7 @@ dnl -------------------
 AC_PROG_CC
 AM_PROG_CC_C_O
 AC_GNU_SOURCE
-AC_ISC_POSIX
+AC_SEARCH_LIBS([strerror],[cposix])
 
 AC_PROG_OBJC
 
