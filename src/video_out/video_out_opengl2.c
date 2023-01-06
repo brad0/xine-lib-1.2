@@ -1,6 +1,6 @@
 /*
  * kate: space-indent on; indent-width 2; mixedindent off; indent-mode cstyle; remove-trailing-space on;
- * Copyright (C) 2012-2022 the xine project
+ * Copyright (C) 2012-2023 the xine project
  * Copyright (C) 2012 Christophe Thommeret <hftom@free.fr>
  *
  * This file is part of xine, a free video player.
@@ -55,6 +55,13 @@
 
 #include "mem_frame.h"
 #include "hw_frame.h"
+
+#define _FLAG2BIT(_flag) (( \
+    ((0x80000000 - ((_flag) & 0xffff0000)) >> 31) * 16 \
+  + ((0x80000000 - ((_flag) & 0xff00ff00)) >> 31) *  8 \
+  + ((0x80000000 - ((_flag) & 0xf0f0f0f0)) >> 31) *  4 \
+  + ((0x80000000 - ((_flag) & 0xcccccccc)) >> 31) *  2 \
+  + ((0x80000000 - ((_flag) & 0xaaaaaaaa)) >> 31) *  1) ^ 31)
 
 /* Availability of GL_RED and GL_RG is checked at runtime. Define here to avoid build-time dependency. */
 #ifndef GL_RED
@@ -155,6 +162,7 @@ typedef enum {
   SCALE_COS,
   SCALE_LAST
 } opengl2_scale_t;
+#define SCALE_MASK 3
 
 static const char _opengl2_scale_names[SCALE_LAST][16] = {
   [SCALE_SIMPLE]     = "Simple",
@@ -187,6 +195,10 @@ typedef struct {
   GLuint             overlay_tex[XINE_VORAW_MAX_OVL + 1];
 
   opengl2_yuvtex_t   yuvtex;
+  struct {
+    uint32_t         index;
+    GLuint           tex;
+  }                  vtex;
   uint32_t           vPBOindex;
 #define OGL2_NUM_VIDEO_PBO 2
 #define OGL2_OVERLAY_PBO OGL2_NUM_VIDEO_PBO + 1
@@ -1265,38 +1277,34 @@ static void opengl2_draw_unscaled_overlays( opengl2_driver_t *that )
   glDisable( GL_BLEND );
 }
 
+static GLuint opengl2_vtex_swap (opengl2_driver_t *that) {
+  static const uint8_t ti[2] = { OGL2_TEX_VIDEO_0, OGL2_TEX_VIDEO_1 };
+  static const GLuint ca[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+  GLuint old_vtex;
 
-
-static GLuint opengl2_swap_textures( opengl2_driver_t *that, GLuint current_dest )
-{
-  if (current_dest == that->tex[OGL2_TEX_VIDEO_0]) {
-    glDrawBuffer( GL_COLOR_ATTACHMENT1 );
-    return that->tex[OGL2_TEX_VIDEO_1];
-  }
-
-  glDrawBuffer( GL_COLOR_ATTACHMENT0 );
-  return that->tex[OGL2_TEX_VIDEO_0];
+  old_vtex = that->tex[ti[that->vtex.index]];
+  that->vtex.index ^= 1;
+  glDrawBuffer (ca[that->vtex.index]);
+  that->vtex.tex = that->tex[ti[that->vtex.index]];
+  return old_vtex;
 }
 
+static int opengl2_sharpness (opengl2_driver_t *that, opengl2_frame_t *frame) {
+  GLuint vtex;
 
-
-static GLuint opengl2_sharpness( opengl2_driver_t *that, opengl2_frame_t *frame, GLuint video_texture )
-{
-  GLuint ret = video_texture;
-  
   if (!that->sharp.program.compiled) {
     if (!opengl2_build_program (that, &that->sharp.program, blur_sharpen_frag, "blur_sharpen_frag", blur_sharpen_args))
-      return ret;
+      return 0;
   }
 
-  ret = opengl2_swap_textures( that, video_texture );
+  vtex = opengl2_vtex_swap (that);
 
   glMatrixMode( GL_PROJECTION );
   glLoadIdentity();
   glOrtho( 0.0, frame->width, 0.0, frame->height, -1.0, 1.0 );
 
   glActiveTexture( GL_TEXTURE0 );
-  glBindTexture( GL_TEXTURE_RECTANGLE_ARB, video_texture );
+  glBindTexture (GL_TEXTURE_RECTANGLE_ARB, vtex);
 
   glUseProgram (that->sharp.program.program);
   glUniform1i (that->sharp.program.args[0], 0);
@@ -1313,13 +1321,13 @@ static GLuint opengl2_sharpness( opengl2_driver_t *that, opengl2_frame_t *frame,
 
   glUseProgram( 0 );
 
-  return ret;
+  return 1;
 }
 
 
 typedef struct {
   int guiw, guih;
-  int sx1, sx2, sy1, sy2, dx1, dx2, dy1, dy2, dw, dh;
+  int sx1, sx2, sy1, sy2, dx[2], dy[2], dw, dh;
   GLuint video_texture;
 } opengl2_draw_info_t;
 
@@ -1435,10 +1443,10 @@ static uint32_t opengl2_draw_video_bicubic (opengl2_driver_t *that, const opengl
   glUniform1f (that->bicubic.pass2_program.args[2], that->bicubic.lut_y);
 
   glBegin (GL_QUADS);
-    glTexCoord2f (       0,        0); glVertex3f (info->dx1, info->dy1, 0);
-    glTexCoord2f (       0, info->dh); glVertex3f (info->dx1, info->dy2, 0);
-    glTexCoord2f (info->dw, info->dh); glVertex3f (info->dx2, info->dy2, 0);
-    glTexCoord2f (info->dw,        0); glVertex3f (info->dx2, info->dy1, 0);
+    glTexCoord2f (       0,        0); glVertex3f (info->dx[0], info->dy[0], 0);
+    glTexCoord2f (       0, info->dh); glVertex3f (info->dx[0], info->dy[1], 0);
+    glTexCoord2f (info->dw, info->dh); glVertex3f (info->dx[1], info->dy[1], 0);
+    glTexCoord2f (info->dw,        0); glVertex3f (info->dx[1], info->dy[0], 0);
   glEnd ();
 
   glUseProgram (0);
@@ -1473,10 +1481,10 @@ static uint32_t opengl2_draw_video_cubic_x (opengl2_driver_t *that, const opengl
   glUniform1f (that->bicubic.pass1_program.args[2], that->bicubic.lut_y);
 
   glBegin (GL_QUADS);
-    glTexCoord2f (info->sx1, info->sy1); glVertex3f (info->dx1, info->dy1, 0);
-    glTexCoord2f (info->sx1, info->sy2); glVertex3f (info->dx1, info->dy2, 0);
-    glTexCoord2f (info->sx2, info->sy2); glVertex3f (info->dx2, info->dy2, 0);
-    glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx2, info->dy1, 0);
+    glTexCoord2f (info->sx1, info->sy1); glVertex3f (info->dx[0], info->dy[0], 0);
+    glTexCoord2f (info->sx1, info->sy2); glVertex3f (info->dx[0], info->dy[1], 0);
+    glTexCoord2f (info->sx2, info->sy2); glVertex3f (info->dx[1], info->dy[1], 0);
+    glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx[1], info->dy[0], 0);
   glEnd ();
 
   glUseProgram (0);
@@ -1511,10 +1519,10 @@ static uint32_t opengl2_draw_video_cubic_y (opengl2_driver_t *that, const opengl
   glUniform1f (that->bicubic.pass2_program.args[2], that->bicubic.lut_y);
 
   glBegin (GL_QUADS);
-    glTexCoord2f (info->sx1, info->sy1); glVertex3f (info->dx1, info->dy1, 0);
-    glTexCoord2f (info->sx1, info->sy2); glVertex3f (info->dx1, info->dy2, 0);
-    glTexCoord2f (info->sx2, info->sy2); glVertex3f (info->dx2, info->dy2, 0);
-    glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx2, info->dy1, 0);
+    glTexCoord2f (info->sx1, info->sy1); glVertex3f (info->dx[0], info->dy[0], 0);
+    glTexCoord2f (info->sx1, info->sy2); glVertex3f (info->dx[0], info->dy[1], 0);
+    glTexCoord2f (info->sx2, info->sy2); glVertex3f (info->dx[1], info->dy[1], 0);
+    glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx[1], info->dy[0], 0);
   glEnd ();
 
   glUseProgram (0);
@@ -1540,10 +1548,10 @@ static int opengl2_draw_video_simple (opengl2_driver_t *that, const opengl2_draw
   glTexParameteri (GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
   glBegin (GL_QUADS);
-    glTexCoord2f (info->sx1, info->sy1); glVertex3f (info->dx1, info->dy1, 0);
-    glTexCoord2f (info->sx1, info->sy2); glVertex3f (info->dx1, info->dy2, 0);
-    glTexCoord2f (info->sx2, info->sy2); glVertex3f (info->dx2, info->dy2, 0);
-    glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx2, info->dy1, 0);
+    glTexCoord2f (info->sx1, info->sy1); glVertex3f (info->dx[0], info->dy[0], 0);
+    glTexCoord2f (info->sx1, info->sy2); glVertex3f (info->dx[0], info->dy[1], 0);
+    glTexCoord2f (info->sx2, info->sy2); glVertex3f (info->dx[1], info->dy[1], 0);
+    glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx[1], info->dy[0], 0);
   glEnd ();
 
   return _OGL2_STATE_OK;
@@ -1567,10 +1575,10 @@ static uint32_t opengl2_draw_video_bilinear (opengl2_driver_t *that, const openg
   glTexParameteri (GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
   glBegin (GL_QUADS);
-    glTexCoord2f (info->sx1, info->sy1); glVertex3f (info->dx1, info->dy1, 0);
-    glTexCoord2f (info->sx1, info->sy2); glVertex3f (info->dx1, info->dy2, 0);
-    glTexCoord2f (info->sx2, info->sy2); glVertex3f (info->dx2, info->dy2, 0);
-    glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx2, info->dy1, 0);
+    glTexCoord2f (info->sx1, info->sy1); glVertex3f (info->dx[0], info->dy[0], 0);
+    glTexCoord2f (info->sx1, info->sy2); glVertex3f (info->dx[0], info->dy[1], 0);
+    glTexCoord2f (info->sx2, info->sy2); glVertex3f (info->dx[1], info->dy[1], 0);
+    glTexCoord2f (info->sx2, info->sy1); glVertex3f (info->dx[1], info->dy[0], 0);
   glEnd ();
 
   return _OGL2_STATE_OK;
@@ -1611,12 +1619,40 @@ static GLuint opengl2_use_csc (opengl2_driver_t *that, opengl2_csc_shader_t what
   return n;
 }
 
+typedef enum {
+  OGL2_FT_UNKNOWN = 0,
+  OGL2_FT_YV12,
+  OGL2_FT_YV12_DEEP,
+  OGL2_FT_NV12,
+  OGL2_FT_YUY2,
+  OGL2_FT_HW_UNKNOWN,
+  OGL2_FT_HW_YV12,
+  OGL2_FT_HW_YV12_DEEP,
+  OGL2_FT_HW_NV12,
+  OGL2_FT_HW_YUY2,
+  OGL2_FT_LAST
+} _ogl2_ft_t;
+#define OGL2_FT_MASK 15
+
+static uint32_t opengl2_get_ft (uint32_t type) {
+  uint32_t _type, ret = 0;
+  /* NOTE: correct [u]int32_t use needed for gcc 7 autovectorization. */
+  _type = (type & 0x7fffffff) ^ (XINE_IMGFMT_YV12 ^ 0x7fffffff);
+  ret += ((int32_t)(_type + 1) >> 31) & (uint32_t)OGL2_FT_YV12;
+  _type ^= XINE_IMGFMT_YV12 ^ XINE_IMGFMT_YV12_DEEP;
+  ret += ((int32_t)(_type + 1) >> 31) & (uint32_t)OGL2_FT_YV12_DEEP;
+  _type ^= XINE_IMGFMT_YV12_DEEP ^ XINE_IMGFMT_NV12;
+  ret += ((int32_t)(_type + 1) >> 31) & (uint32_t)OGL2_FT_NV12;
+  _type ^= XINE_IMGFMT_NV12 ^ XINE_IMGFMT_YUY2;
+  ret += ((int32_t)(_type + 1) >> 31) & (uint32_t)OGL2_FT_YUY2;
+  return ret;
+}
+
 static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
   int bits = (frame->vo_frame.format == XINE_IMGFMT_YV12_DEEP) ? VO_GET_FLAGS_DEPTH(frame->vo_frame.flags) : 8;
   int bpp = (bits + 7) >> 3;
-  unsigned int sw_format = frame->format;
   int uvh = 0;
-  uint32_t state;
+  uint32_t ft, state;
 
   if (!that->gl->make_current (that->gl))
     return 0;
@@ -1631,92 +1667,104 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
 
   glBindFramebuffer( GL_FRAMEBUFFER, that->fbo );
 
-  if (that->hw && frame->format == that->hw->frame_format) {
-    unsigned tex, num_texture;
-    that->glconv->get_textures (that->glconv, &frame->vo_frame, GL_TEXTURE_2D,
-      &that->tex[OGL2_TEX_HW0], &num_texture, &sw_format);
-    for (tex = 0; tex < num_texture; tex++) {
-      glActiveTexture (GL_TEXTURE0 + tex);
-      glBindTexture (GL_TEXTURE_2D, that->tex[OGL2_TEX_HW0 + tex]);
+  {
+    unsigned int sw_format = frame->format;
+    ft = OGL2_FT_UNKNOWN;
+    if (that->hw && (frame->format == that->hw->frame_format)) {
+      unsigned int tex, num_texture;
+      ft = OGL2_FT_HW_UNKNOWN;
+      that->glconv->get_textures (that->glconv, &frame->vo_frame, GL_TEXTURE_2D,
+        &that->tex[OGL2_TEX_HW0], &num_texture, &sw_format);
+      for (tex = 0; tex < num_texture; tex++) {
+        glActiveTexture (GL_TEXTURE0 + tex);
+        glBindTexture (GL_TEXTURE_2D, that->tex[OGL2_TEX_HW0 + tex]);
+      }
     }
+    ft += opengl2_get_ft (sw_format);
   }
-  else if (frame->format == XINE_IMGFMT_YV12) {
-    uvh = (frame->height + 1) >> 1;
-    sw_format = XINE_IMGFMT_YV12;
-    if ((frame->vo_frame.pitches[1] == frame->vo_frame.pitches[2])
-      && (frame->vo_frame.base[1] + frame->vo_frame.pitches[1] * uvh == frame->vo_frame.base[2])) {
-      glActiveTexture (GL_TEXTURE0);
-      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
-      glActiveTexture (GL_TEXTURE1);
-      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u_v], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, _opengl2_next_videoPBO (that));
-    } else {
-      glActiveTexture (GL_TEXTURE0);
-      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
-      glActiveTexture (GL_TEXTURE1);
-      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u], that->fmt_1p, GL_UNSIGNED_BYTE,
+
+  /* make gcc avoid range check code. */
+  switch (ft & OGL2_FT_MASK) {
+    case OGL2_FT_YV12:
+      uvh = (frame->height + 1) >> 1;
+      if ((frame->vo_frame.pitches[1] == frame->vo_frame.pitches[2])
+        && (frame->vo_frame.base[1] + frame->vo_frame.pitches[1] * uvh == frame->vo_frame.base[2])) {
+        glActiveTexture (GL_TEXTURE0);
+        _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
+          frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
+        glActiveTexture (GL_TEXTURE1);
+        _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u_v], that->fmt_1p, GL_UNSIGNED_BYTE,
+          frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, _opengl2_next_videoPBO (that));
+      } else {
+        glActiveTexture (GL_TEXTURE0);
+        _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
+          frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
+        glActiveTexture (GL_TEXTURE1);
+          _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u], that->fmt_1p, GL_UNSIGNED_BYTE,
         frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh, _opengl2_next_videoPBO (that));
-      glActiveTexture (GL_TEXTURE2);
-      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_v], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[2], frame->vo_frame.pitches[2], bpp, uvh, _opengl2_next_videoPBO (that));
-      uvh = 0;
-    }
-  }
-  else if (frame->format == XINE_IMGFMT_YV12_DEEP) {
-    uvh = (frame->height + 1) >> 1;
-    glActiveTexture (GL_TEXTURE0);
-    _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_2p, GL_UNSIGNED_BYTE,
-      frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
-    glActiveTexture (GL_TEXTURE1);
-    _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u_v], that->fmt_2p, GL_UNSIGNED_BYTE,
-      frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, _opengl2_next_videoPBO (that));
-  }
-  else if (frame->format == XINE_IMGFMT_NV12) {
+        glActiveTexture (GL_TEXTURE2);
+        _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_v], that->fmt_1p, GL_UNSIGNED_BYTE,
+          frame->vo_frame.base[2], frame->vo_frame.pitches[2], bpp, uvh, _opengl2_next_videoPBO (that));
+        uvh = 0;
+      }
+      /* fall through */
+    case OGL2_FT_HW_YV12:
+      if (uvh) {
+        opengl2_use_csc (that, OGL2_cscs_yuv420j);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[3], 0);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[4], 1);
+      } else {
+        opengl2_use_csc (that, OGL2_cscs_yuv420);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[3], 0);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[4], 1);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[5], 2);
+      }
+      break;
 
-    glActiveTexture (GL_TEXTURE0);
-    _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
-                    frame->vo_frame.base[0], frame->vo_frame.pitches[0], 1, frame->height, _opengl2_next_videoPBO (that));
+    case OGL2_FT_YV12_DEEP:
+      uvh = (frame->height + 1) >> 1;
+      glActiveTexture (GL_TEXTURE0);
+      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_2p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
+      glActiveTexture (GL_TEXTURE1);
+      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u_v], that->fmt_2p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, _opengl2_next_videoPBO (that));
+      /* fall through */
+    case OGL2_FT_HW_YV12_DEEP:
+      opengl2_use_csc (that, OGL2_cscs_yuv420j16);
+      glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[3], 0);
+      glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[4], 1);
+      glUniform2f (that->csc_shaders[OGL2_cscs_yuv420j16].args[5], that->join16[0], that->join16[1]);
+      break;
 
-    glActiveTexture (GL_TEXTURE1);
-    _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_uv], that->fmt_2p, GL_UNSIGNED_BYTE,
-                    frame->vo_frame.base[1], frame->vo_frame.pitches[1], 2, (frame->height+1)/2, _opengl2_next_videoPBO (that));
-  }
-  else if ( frame->format == XINE_IMGFMT_YUY2 ) {
-    glActiveTexture( GL_TEXTURE0 );
-    _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_yuv], that->fmt_2p, GL_UNSIGNED_BYTE,
-                    frame->vo_frame.base[0], frame->vo_frame.pitches[0], 2, frame->height, _opengl2_next_videoPBO (that));
-  }
-  else {
-    /* unknown format */
-    xprintf( that->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": unknown image format 0x%08x\n", frame->format );
-  }
+    case OGL2_FT_NV12:
+      glActiveTexture (GL_TEXTURE0);
+      _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[0], frame->vo_frame.pitches[0], 1, frame->height, _opengl2_next_videoPBO (that));
+      glActiveTexture (GL_TEXTURE1);
+      _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_uv], that->fmt_2p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[1], frame->vo_frame.pitches[1], 2, (frame->height+1)/2, _opengl2_next_videoPBO (that));
+      /* fall through */
+    case OGL2_FT_HW_NV12:
+      opengl2_use_csc (that, OGL2_cscs_nv12);
+      glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[3], 0);
+      glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[4], 1);
+      break;
 
-  if (sw_format == XINE_IMGFMT_YV12) {
-    if (uvh) {
-      opengl2_use_csc (that, OGL2_cscs_yuv420j);
-      glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[3], 0);
-      glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[4], 1);
-    } else {
-      opengl2_use_csc (that, OGL2_cscs_yuv420);
-      glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[3], 0);
-      glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[4], 1);
-      glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[5], 2);
-    }
-  } else if (sw_format == XINE_IMGFMT_YV12_DEEP) {
-    opengl2_use_csc (that, OGL2_cscs_yuv420j16);
-    glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[3], 0);
-    glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[4], 1);
-    glUniform2f (that->csc_shaders[OGL2_cscs_yuv420j16].args[5], that->join16[0], that->join16[1]);
-  } else if (sw_format == XINE_IMGFMT_NV12) {
-    opengl2_use_csc (that, OGL2_cscs_nv12);
-    glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[3], 0);
-    glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[4], 1);
-  } else if (sw_format == XINE_IMGFMT_YUY2) {
-    opengl2_use_csc (that, OGL2_cscs_yuv422);
-    glUniform1i (that->csc_shaders[OGL2_cscs_yuv422].args[3], 0);
-    glUniform2f (that->csc_shaders[OGL2_cscs_yuv422].args[4], that->yuvtex.yuy2_mul, that->yuvtex.yuy2_div);
+    case OGL2_FT_YUY2:
+      glActiveTexture (GL_TEXTURE0);
+      _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_yuv], that->fmt_2p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[0], frame->vo_frame.pitches[0], 2, frame->height, _opengl2_next_videoPBO (that));
+      /* fall through */
+    case OGL2_FT_HW_YUY2:
+      opengl2_use_csc (that, OGL2_cscs_yuv422);
+      glUniform1i (that->csc_shaders[OGL2_cscs_yuv422].args[3], 0);
+      glUniform2f (that->csc_shaders[OGL2_cscs_yuv422].args[4], that->yuvtex.yuy2_mul, that->yuvtex.yuy2_div);
+      break;
+
+    default:
+      /* unknown format */
+      xprintf (that->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": unknown image format 0x%08x\n", frame->format);
   }
 
   glViewport( 0, 0, frame->width, frame->height );
@@ -1726,8 +1774,7 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
   glMatrixMode( GL_MODELVIEW );
   glLoadIdentity();
 
-  GLuint video_texture = that->tex[OGL2_TEX_VIDEO_0];
-  glDrawBuffer( GL_COLOR_ATTACHMENT0 );
+  opengl2_vtex_swap (that);
 
   glBegin( GL_QUADS );
     glTexCoord2f( 0, 0 );    glVertex2i( 0, 0 );
@@ -1751,7 +1798,7 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
     xprintf (that->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": sharpness %d\n", that->sharp.value);
   }
   if (that->sharp.value)
-    video_texture = opengl2_sharpness( that, frame, video_texture );
+    opengl2_sharpness (that, frame);
 
   // draw scaled overlays
   opengl2_update_overlays( that );
@@ -1763,7 +1810,7 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
   {
     opengl2_draw_info_t info;
 
-    info.video_texture = video_texture;
+    info.video_texture = that->vtex.tex;
 
     info.guiw = that->sc.gui_width;
     info.guih = that->sc.gui_height;
@@ -1775,24 +1822,19 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
 
     info.dw  = that->sc.output_width;
     info.dh  = that->sc.displayed_height;
-    if (!(that->transform.flags & XINE_VO_TRANSFORM_FLIP_H)) {
-      info.dx1 = that->sc.output_xoffset;
-      info.dx2 = that->sc.output_xoffset + that->sc.output_width;
-    } else {
-      info.dx1 = that->sc.output_xoffset + that->sc.output_width;
-      info.dx2 = that->sc.output_xoffset;
-    }
-    if (!(that->transform.flags & XINE_VO_TRANSFORM_FLIP_V)) {
-      info.dy1 = that->sc.output_yoffset;
-      info.dy2 = that->sc.output_yoffset + that->sc.output_height;
-    } else {
-      info.dy1 = that->sc.output_yoffset + that->sc.output_height;
-      info.dy2 = that->sc.output_yoffset;
+    {
+      uint32_t indx;
+      indx = ((that->transform.flags >> _FLAG2BIT (XINE_VO_TRANSFORM_FLIP_H)) & 1) ^ 1;
+      info.dx[0] = info.dx[1] = that->sc.output_xoffset;
+      info.dx[indx] += that->sc.output_width;
+      indx = ((that->transform.flags >> _FLAG2BIT (XINE_VO_TRANSFORM_FLIP_V)) & 1) ^ 1;
+      info.dy[0] = info.dy[1] = that->sc.output_yoffset;
+      info.dy[indx] += that->sc.output_height;
     }
     that->transform.changed = 0;
 
     state &= ~_OGL2_STATE_OK;
-    switch (that->bicubic.mode2) {
+    switch (that->bicubic.mode2 & SCALE_MASK) {
       case SCALE_CATMULLROM:
       case SCALE_COS:
         if (that->sc.displayed_width != that->sc.output_width) {
@@ -1836,24 +1878,23 @@ static void opengl2_display_frame( vo_driver_t *this_gen, vo_frame_t *frame_gen 
 {
   opengl2_driver_t  *this  = (opengl2_driver_t *) this_gen;
   opengl2_frame_t   *frame = (opengl2_frame_t *) frame_gen;
+  int rd = (frame->width ^ this->sc.delivered_width)
+         | (frame->height ^ this->sc.delivered_height)
+         | (frame->vo_frame.crop_left ^ this->sc.crop_left)
+         | (frame->vo_frame.crop_right ^ this->sc.crop_right)
+         | (frame->vo_frame.crop_top ^ this->sc.crop_top)
+         | (frame->vo_frame.crop_bottom ^ this->sc.crop_bottom);
 
-  if ( (frame->width != this->sc.delivered_width) ||
-                  (frame->height != this->sc.delivered_height) ||
-                  (frame->ratio != this->sc.delivered_ratio) ||
-                  (frame->vo_frame.crop_left != this->sc.crop_left) ||
-                  (frame->vo_frame.crop_right != this->sc.crop_right) ||
-                  (frame->vo_frame.crop_top != this->sc.crop_top) ||
-                  (frame->vo_frame.crop_bottom != this->sc.crop_bottom) ) {
+  if (rd || (frame->ratio != this->sc.delivered_ratio)) {
+    this->sc.delivered_height = frame->height;
+    this->sc.delivered_width  = frame->width;
+    this->sc.delivered_ratio  = frame->ratio;
+    this->sc.crop_left        = frame->vo_frame.crop_left;
+    this->sc.crop_right       = frame->vo_frame.crop_right;
+    this->sc.crop_top         = frame->vo_frame.crop_top;
+    this->sc.crop_bottom      = frame->vo_frame.crop_bottom;
     this->sc.force_redraw = 1;    /* trigger re-calc of output size */
   }
-
-  this->sc.delivered_height = frame->height;
-  this->sc.delivered_width  = frame->width;
-  this->sc.delivered_ratio  = frame->ratio;
-  this->sc.crop_left        = frame->vo_frame.crop_left;
-  this->sc.crop_right       = frame->vo_frame.crop_right;
-  this->sc.crop_top         = frame->vo_frame.crop_top;
-  this->sc.crop_bottom      = frame->vo_frame.crop_bottom;
 
   opengl2_redraw_needed( this_gen );
 
@@ -2226,6 +2267,8 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
 #endif
   this->bicubic.flags = ~0;
 
+  this->vtex.index = 1;
+
   this->gl = _x_load_gl (class->xine, class->visual_type, visual_gen, XINE_GL_API_OPENGL);
   if (this->gl) {
     {
@@ -2513,4 +2556,3 @@ const plugin_info_t xine_plugin_info[] EXPORTED = {
   { PLUGIN_VIDEO_OUT, 22, "opengl2", XINE_VERSION_CODE, &vo_info_opengl2_wl, opengl2_init_class_wl },
   { PLUGIN_NONE, 0, NULL, 0, NULL, NULL }
 };
-
