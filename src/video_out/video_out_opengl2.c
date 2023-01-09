@@ -71,6 +71,11 @@
 # define GL_RG    0x8227
 #endif
 
+typedef union {
+  uint16_t w[2];
+  uint32_t lw;
+} _opengl2_w2_t;
+
 typedef mem_frame_t opengl2_frame_t;
 
 typedef struct {
@@ -80,10 +85,8 @@ typedef struct {
   int       tex_w, tex_h;
   
   int       unscaled;
-  int       vid_scale;
 
-  int       extent_width;
-  int       extent_height;
+  _opengl2_w2_t extent_size, extent_known; /* ~0u (yes), 0 (no) */
 } opengl2_overlay_t;
 
 typedef enum {
@@ -178,7 +181,7 @@ static const float _opengl2_lut_y[SCALE_LAST] = {
   [SCALE_COS]        = SPLINE_COS + 0.5
 };
 
-typedef struct {
+typedef struct opengl2_driver_s {
   vo_driver_t        vo_driver;
   vo_scale_t         sc;
 
@@ -207,11 +210,15 @@ typedef struct {
   int                last_gui_width;
   int                last_gui_height;
 
-  int                ovl_changed;
-  int                ovl_vid_scale;
-  int                num_ovls;
-  uint32_t           ovls_drawn;
-  opengl2_overlay_t  overlays[XINE_VORAW_MAX_OVL];
+  struct {
+    /* "no action" is way most frequent. tweaking this->vo_driver.foo () looks
+     * more elegant, but would it confuse the outside world? */
+    void           (*blend) (struct opengl2_driver_s *this, vo_frame_t *frame_gen, vo_overlay_t *overlay);
+    void           (*end)   (struct opengl2_driver_s *this, vo_frame_t *vo_img);
+    int              changed, num;
+    uint8_t          unscaled_list[XINE_VORAW_MAX_OVL + 1];
+    opengl2_overlay_t buf[XINE_VORAW_MAX_OVL];
+  }                  ovl;
 
   float              csc_matrix[3 * 4];
   float              join16[2];
@@ -370,7 +377,7 @@ static const char *_ogl2_fmt2str (uint32_t v) {
     {0x1900, "INDEX"},
     {0x1903, "RED"},
     {0x1904, "GREEN"},
-    {0x1905, "GL_BLUE"},
+    {0x1905, "BLUE"},
     {0x1906, "ALPHA"},
     {0x1907, "RGB"},
     {0x1908, "RGBA"},
@@ -977,7 +984,7 @@ static uint32_t opengl2_check_textures_size (opengl2_driver_t *this_gen, int w, 
 
 
 static void opengl2_upload_overlay (opengl2_driver_t *this, opengl2_overlay_t *o, vo_overlay_t *overlay) {
-  uint32_t ii = o - this->overlays;
+  uint32_t ii = o - this->ovl.buf;
 
   if (this->overlay_tex[ii] && ((o->tex_w != o->ovl_w) || (o->tex_h != o->ovl_h))) {
     glDeleteTextures (1, this->overlay_tex + ii);
@@ -1023,46 +1030,49 @@ static void opengl2_upload_overlay (opengl2_driver_t *this, opengl2_overlay_t *o
   glBindTexture( GL_TEXTURE_RECTANGLE_ARB, 0 );
 }
 
-static void opengl2_overlay_begin (vo_driver_t *this_gen, vo_frame_t *frame_gen, int changed)
-{
-  //fprintf(stderr, "opengl2_overlay_begin\n");
-  (void)frame_gen;
+
+static void opengl2_overlay_blend (vo_driver_t *this_gen, vo_frame_t *frame_gen, vo_overlay_t *overlay) {
   opengl2_driver_t  *this = (opengl2_driver_t *) this_gen;
 
-  if ( changed ) {
-    this->ovl_changed = 1;
-
-    if (!this->gl->make_current(this->gl)) {
-      return;
-    }
-  }
+  this->ovl.blend (this, frame_gen, overlay);
 }
 
+static void _opengl2_overlay_dummy_blend (opengl2_driver_t *this, vo_frame_t *frame_gen, vo_overlay_t *overlay) {
+  (void)this;
+  (void)frame_gen;
+  (void)overlay;
+}
 
-static void opengl2_overlay_blend (vo_driver_t *this_gen, vo_frame_t *frame_gen, vo_overlay_t *overlay)
-{
-  opengl2_driver_t  *this = (opengl2_driver_t *) this_gen;
+static void _opengl2_overlay_blend (opengl2_driver_t *this, vo_frame_t *frame_gen, vo_overlay_t *overlay) {
+  opengl2_overlay_t *ovl;
 
   (void)frame_gen;
-  if ( !this->ovl_changed || this->ovl_changed>XINE_VORAW_MAX_OVL )
+  if (this->ovl.changed >= XINE_VORAW_MAX_OVL) {
+    this->ovl.blend = _opengl2_overlay_dummy_blend;
     return;
+  }
 
   if ( overlay->width<=0 || overlay->height<=0 )
     return;
 
-  opengl2_overlay_t *ovl = &this->overlays[this->ovl_changed-1];
+  ovl = this->ovl.buf + this->ovl.changed;
 
   ovl->ovl_w = overlay->width;
   ovl->ovl_h = overlay->height;
   ovl->ovl_x = overlay->x;
   ovl->ovl_y = overlay->y;
-  ovl->unscaled = overlay->unscaled;
-  ovl->extent_width = overlay->extent_width;
-  ovl->extent_height = overlay->extent_height;
-  if ( overlay->extent_width == -1 )
-    ovl->vid_scale = 1;
-  else
-    ovl->vid_scale = 0;
+  /* prepare fast scaled/unscaled test in opengl2_draw_scaled_overlays ():
+   * not user marked as unscaled and extent unknown or same as video size: scaled. */
+  if ((ovl->unscaled = overlay->unscaled)) {
+    ovl->extent_size.lw = 0;
+    ovl->extent_known.lw = ~0u;
+  } else {
+    ovl->extent_size.w[0] = overlay->extent_width;
+    ovl->extent_size.w[1] = overlay->extent_height;
+    ovl->extent_known.w[0] = ~(((int32_t)overlay->extent_width - 1) >> 31);
+    ovl->extent_known.w[1] = ~(((int32_t)overlay->extent_height - 1) >> 31);
+    ovl->extent_size.lw &= ovl->extent_known.lw;
+  }
 
   if (overlay->rle) {
     if (!overlay->rgb_clut || !overlay->hili_rgb_clut) {
@@ -1072,35 +1082,53 @@ static void opengl2_overlay_blend (vo_driver_t *this_gen, vo_frame_t *frame_gen,
 
   if (overlay->argb_layer || overlay->rle) {
     opengl2_upload_overlay(this, ovl, overlay);
-    ++this->ovl_changed;
+    ++this->ovl.changed;
   }
 }
 
 
-static void opengl2_overlay_end (vo_driver_t *this_gen, vo_frame_t *vo_img)
-{
-  //fprintf(stderr, "opengl2_overlay_end\n");
+static void opengl2_overlay_end (vo_driver_t *this_gen, vo_frame_t *vo_img) {
   opengl2_driver_t  *this = (opengl2_driver_t *) this_gen;
-  unsigned i;
+
+  this->ovl.end (this, vo_img);
+}
+  
+static void _opengl2_overlay_dummy_end (opengl2_driver_t *this, vo_frame_t *vo_img) {
+  (void)this;
+  (void)vo_img;
+}
+
+static void _opengl2_overlay_end (opengl2_driver_t *this, vo_frame_t *vo_img) {
+  int i;
 
   (void)vo_img;
-  if ( !this->ovl_changed )
-    return;
-
-  this->num_ovls = this->ovl_changed - 1;
+  this->ovl.num = this->ovl.changed;
 
   /* free unused textures and buffers */
-  for (i = this->num_ovls; this->overlay_tex[i]; i++) {
-    this->overlays[i].ovl_w = 0;
-    this->overlays[i].ovl_h = 0;
-  }
-  i -= this->num_ovls;
+  for (i = this->ovl.num; this->overlay_tex[i]; i++)
+    this->ovl.buf[i].ovl_w = this->ovl.buf[i].ovl_h = 0;
+  i -= this->ovl.num;
   if (i > 0) {
-    glDeleteTextures (i, this->overlay_tex + this->num_ovls);
-    memset (this->overlay_tex + this->num_ovls, 0, i * sizeof (this->overlay_tex[0]));
+    glDeleteTextures (i, this->overlay_tex + this->ovl.num);
+    memset (this->overlay_tex + this->ovl.num, 0, i * sizeof (this->overlay_tex[0]));
   }
 
-  this->gl->release_current(this->gl);
+  this->gl->release_current (this->gl);
+
+  this->ovl.changed = 0;
+  this->ovl.blend = _opengl2_overlay_dummy_blend;
+  this->ovl.end   = _opengl2_overlay_dummy_end;
+}
+
+static void opengl2_overlay_begin (vo_driver_t *this_gen, vo_frame_t *frame_gen, int changed) {
+  opengl2_driver_t  *this = (opengl2_driver_t *) this_gen;
+  (void)frame_gen;
+
+  if (changed && this->gl->make_current (this->gl)) {
+    this->ovl.blend = _opengl2_overlay_blend;
+    this->ovl.end   = _opengl2_overlay_end;
+    this->ovl.changed = 0;
+  }
 }
 
 
@@ -1144,32 +1172,6 @@ static void opengl2_update_csc_matrix (opengl2_driver_t *that, opengl2_frame_t *
 }
 
 
-
-static void opengl2_update_overlays( opengl2_driver_t *that )
-{
-  if (that->ovl_changed) {
-    int i;
-
-    that->ovl_vid_scale = 0;
-    for (i = 0; i < that->num_ovls; ++i) {
-      opengl2_overlay_t *o = &that->overlays[i];
-      
-      /* handle DVB subs scaling, e.g. 720x576->1920x1080
-       * FIXME: spu_dvb now always sends extent_width >= 0.
-       * do we need this anymore ?? */
-      if (o->vid_scale) {
-        that->ovl_vid_scale = 1;
-        if ((o->ovl_w > 720) || (o->ovl_h > 576)) {
-          that->ovl_vid_scale = 0;
-          break;
-        }
-      }
-    }
-    that->ovl_changed = 0;
-  }
-}
-
-
 /* DVB subtitles are split into rectangular regions, with no respect to text lines.
  * Instead, they just touch each other exactly. Make sure they still do after scaling. */
 typedef struct {
@@ -1183,70 +1185,87 @@ static void opengl2_rect_set (opengl2_rect_t *r, opengl2_overlay_t *o) {
   r->y2 = r->y1 + o->ovl_h;
 }
 
-static void opengl2_rect_scale (opengl2_rect_t *r, float fx, float fy) {
-  r->x1 *= fx;
-  r->y1 *= fy;
-  r->x2 *= fx;
-  r->y2 *= fy;
-}
 
+static void opengl2_draw_scaled_overlays (opengl2_driver_t *that, opengl2_frame_t *frame) {
+  _opengl2_w2_t framesize;
+  opengl2_overlay_t *o = NULL;
+  int i, us;
 
-static void opengl2_draw_scaled_overlays( opengl2_driver_t *that, opengl2_frame_t *frame )
-{
-  int i;
+  /* skip padding. */
+  framesize.w[0] = frame->width - frame->vo_frame.crop_right;
+  framesize.w[1] = frame->height - frame->vo_frame.crop_bottom;
 
-  glMatrixMode( GL_PROJECTION );
-  glLoadIdentity();
-  glOrtho( 0.0, frame->width, 0.0, frame->height, -1.0, 1.0 );
-
-  glEnable( GL_BLEND );
-
-  that->ovls_drawn = 0;
-  for ( i=0; i<that->num_ovls; ++i ) {
-    opengl2_overlay_t *o = &that->overlays[i];
-    opengl2_rect_t or;
-
-    if ( o->unscaled )
-      continue;
-    /* if extent == video size, blend it here, and make it take part in bicubic scaling.
+  /* look ahaed first. */
+  for (us = 0, i = 0; i < that->ovl.num; i++) {
+    o = that->ovl.buf + i;
+    /* if extent == video size or unknown, blend it here, and make it take part in bicubic scaling.
      * other scaled overlays with known extent:
      * draw overlay over scaled video frame -> more sharpness in overlay. */
-    if ((o->extent_width > 0) && (o->extent_width != frame->width) &&
-        (o->extent_height > 0) && (o->extent_height != frame->height))
-      continue;
-
-    that->ovls_drawn |= 1 << i;
-    opengl2_rect_set (&or, o);
-    if (o->vid_scale && that->ovl_vid_scale) {
-      float fx = frame->width / 720.0, fy = frame->height / 576.0;
-      opengl2_rect_scale (&or, fx, fy);
-    }
-
-    glActiveTexture( GL_TEXTURE0 );
-    glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->overlay_tex[o - that->overlays]);
-
-    glBegin( GL_QUADS );
-      glTexCoord2f( 0, 0 );                  glVertex3f( or.x1, or.y1, 0.);
-      glTexCoord2f( 0, o->tex_h );           glVertex3f( or.x1, or.y2, 0.);
-      glTexCoord2f( o->tex_w, o->tex_h );    glVertex3f( or.x2, or.y2, 0.);
-      glTexCoord2f( o->tex_w, 0 );           glVertex3f( or.x2, or.y1, 0.);
-    glEnd();
+    if (!(o->extent_known.lw & (o->extent_size.lw ^ framesize.lw)))
+      break;
+    that->ovl.unscaled_list[us++] = i;
   }
-  glDisable( GL_BLEND );
+  if (i >= that->ovl.num) {
+    that->ovl.unscaled_list[us] = 255;
+    return;
+  }
+
+  /* ok we have scaled ones. */
+  glMatrixMode (GL_PROJECTION);
+  glLoadIdentity ();
+  glOrtho (0.0, frame->width, 0.0, frame->height, -1.0, 1.0);
+  glEnable (GL_BLEND);
+
+  {
+    opengl2_rect_t or;
+
+    opengl2_rect_set (&or, o);
+
+    glActiveTexture (GL_TEXTURE0);
+    glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->overlay_tex[o - that->ovl.buf]);
+
+    glBegin (GL_QUADS);
+    glTexCoord2f (0, 0);               glVertex3f (or.x1, or.y1, 0);
+    glTexCoord2f (0, o->tex_h);        glVertex3f (or.x1, or.y2, 0);
+    glTexCoord2f (o->tex_w, o->tex_h); glVertex3f (or.x2, or.y2, 0);
+    glTexCoord2f (o->tex_w, 0);        glVertex3f (or.x2, or.y1, 0);
+    glEnd ();
+  }
+
+  for (i++; i < that->ovl.num; i++) {
+    opengl2_rect_t or;
+
+    o = that->ovl.buf + i;
+    if (o->extent_known.lw & (o->extent_size.lw ^ framesize.lw)) {
+      that->ovl.unscaled_list[us++] = i;
+      continue;
+    }
+    opengl2_rect_set (&or, o);
+
+    glActiveTexture (GL_TEXTURE0);
+    glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->overlay_tex[o - that->ovl.buf]);
+
+    glBegin (GL_QUADS);
+    glTexCoord2f (0, 0);               glVertex3f (or.x1, or.y1, 0);
+    glTexCoord2f (0, o->tex_h);        glVertex3f (or.x1, or.y2, 0);
+    glTexCoord2f (o->tex_w, o->tex_h); glVertex3f (or.x2, or.y2, 0);
+    glTexCoord2f (o->tex_w, 0);        glVertex3f (or.x2, or.y1, 0);
+    glEnd ();
+  }
+
+  glDisable (GL_BLEND);
+  that->ovl.unscaled_list[us] = 255;
 }
 
 
 static void opengl2_draw_unscaled_overlays( opengl2_driver_t *that )
 {
-  int i;
+  int us;
 
   glEnable( GL_BLEND );
-  for ( i=0; i<that->num_ovls; ++i ) {
-    opengl2_overlay_t *o = &that->overlays[i];
+  for (us = 0; that->ovl.unscaled_list[us] != 255; us++) {
+    opengl2_overlay_t *o = that->ovl.buf + that->ovl.unscaled_list[us];
     vo_scale_map_t map;
-
-    if (that->ovls_drawn & (1 << i))
-      continue;
 
     map.in.x0 = 0;
     map.in.y0 = 0;
@@ -1255,8 +1274,8 @@ static void opengl2_draw_unscaled_overlays( opengl2_driver_t *that )
     map.out.x0 = o->ovl_x;
     map.out.y0 = o->ovl_y;
     if (!o->unscaled) {
-      map.out.x1 = o->extent_width;
-      map.out.y1 = o->extent_height;
+      map.out.x1 = o->extent_size.w[0];
+      map.out.y1 = o->extent_size.w[1];
       if (_x_vo_scale_map (&that->sc, &map) != VO_SCALE_MAP_OK)
         continue;
     } else {
@@ -1265,8 +1284,7 @@ static void opengl2_draw_unscaled_overlays( opengl2_driver_t *that )
     }
 
     glActiveTexture( GL_TEXTURE0 );
-    glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->overlay_tex[o - that->overlays]);
-
+    glBindTexture (GL_TEXTURE_RECTANGLE_ARB, that->overlay_tex[o - that->ovl.buf]);
     glBegin( GL_QUADS );
       glTexCoord2f (map.in.x0, map.in.y0);    glVertex3f (map.out.x0, map.out.y0, 0.);
       glTexCoord2f (map.in.x0, map.in.y1);    glVertex3f (map.out.x0, map.out.y1, 0.);
@@ -1801,7 +1819,6 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
     opengl2_sharpness (that, frame);
 
   // draw scaled overlays
-  opengl2_update_overlays( that );
   opengl2_draw_scaled_overlays( that, frame );
 
   glBindFramebuffer( GL_FRAMEBUFFER, 0 );
@@ -1896,14 +1913,17 @@ static void opengl2_display_frame( vo_driver_t *this_gen, vo_frame_t *frame_gen 
     this->sc.force_redraw = 1;    /* trigger re-calc of output size */
   }
 
-  opengl2_redraw_needed( this_gen );
+  /* opengl2_redraw_needed (this_gen); */
+  _x_vo_scale_compute_ideal_size (&this->sc);
+  if (_x_vo_scale_redraw_needed (&this->sc))
+    _x_vo_scale_compute_output_size (&this->sc);
 
-  if (this->gl->resize) {
-    if (this->last_gui_width != this->sc.gui_width || this->last_gui_height != this->sc.gui_height) {
-      this->last_gui_width = this->sc.gui_width;
-      this->last_gui_height = this->sc.gui_height;
-      this->gl->resize(this->gl, this->last_gui_width, this->last_gui_height);
-    }
+  rd = (this->last_gui_width ^ this->sc.gui_width) | (this->last_gui_height ^ this->sc.gui_height);
+  if (rd) {
+    this->last_gui_width = this->sc.gui_width;
+    this->last_gui_height = this->sc.gui_height;
+    if (this->gl->resize)
+      this->gl->resize (this->gl, this->last_gui_width, this->last_gui_height);
   }
 
   if( !this->exiting ) {
@@ -2239,8 +2259,8 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
   this->bicubic.fbo                    = 0;
   this->bicubic.mode_changed           = 0;
   this->bicubic.mode_changing          = 0;
-  this->ovl_changed                    = 0;
-  this->num_ovls                       = 0;
+  this->ovl.changed                    = 0;
+  this->ovl.num                       = 0;
   {
     int32_t i;
     for (i = 0; i < OGL2_TEX_LAST; i++)
@@ -2258,14 +2278,16 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
   {
     int i;
     for (i = 0; i < XINE_VORAW_MAX_OVL; ++i) {
-      this->overlays[i].ovl_w = this->overlays[i].ovl_h = 0;
-      this->overlays[i].ovl_x = this->overlays[i].ovl_y = 0;
-      this->overlays[i].unscaled = 0;
-      this->overlays[i].tex_w = this->overlays[i].tex_h = 0;
+      this->ovl.buf[i].ovl_w = this->ovl.buf[i].ovl_h = 0;
+      this->ovl.buf[i].ovl_x = this->ovl.buf[i].ovl_y = 0;
+      this->ovl.buf[i].unscaled = 0;
+      this->ovl.buf[i].tex_w = this->ovl.buf[i].tex_h = 0;
     }
   }
 #endif
   this->bicubic.flags = ~0;
+  this->ovl.blend = _opengl2_overlay_dummy_blend;
+  this->ovl.end   = _opengl2_overlay_dummy_end;
 
   this->vtex.index = 1;
 
