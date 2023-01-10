@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -1180,11 +1180,9 @@ xine_stream_t *xine_stream_new (xine_t *this, xine_audio_port_t *ao, xine_video_
   stream->disable_decoder_flush_at_discontinuity = this->config->register_bool (this->config,
     "engine.decoder.disable_flush_at_discontinuity", 0,
     _("disable decoder flush at discontinuity"),
-    _("when watching live tv a discontinuity happens for example about every 26.5 hours due to a pts wrap.\n"
-      "flushing the decoder at that time causes decoding errors for images after the pts wrap.\n"
-      "to avoid the decoding errors, decoder flush at discontinuity should be disabled.\n\n"
-      "WARNING: as the flush was introduced to fix some issues when playing DVD still images, it is\n"
-      "likely that these issues may reappear in case they haven't been fixed differently meanwhile.\n"),
+    _("Video decoder is flushed at timeline jumps.\n"
+      "Turning this off fixes occasional image distortion with DVB (TV).\n"
+      "But it may also add some issues with DVD still images.\n"),
     20, video_decoder_update_disable_flush_at_discontinuity, stream);
 
   /* create a metronom */

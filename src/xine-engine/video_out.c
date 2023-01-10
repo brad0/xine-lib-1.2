@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -2483,12 +2483,9 @@ static void *video_out_loop (void *this_gen) {
   this->disable_decoder_flush_from_video_out = this->xine->x.config->register_bool (this->xine->x.config,
     "engine.decoder.disable_flush_from_video_out", 0,
     _("disable decoder flush from video out"),
-    _("video out causes a decoder flush when video out runs out of frames for displaying,\n"
-      "because the decoder hasn't deliverd new frames for quite a while.\n"
-      "flushing the decoder causes decoding errors for images decoded after the flush.\n"
-      "to avoid the decoding errors, decoder flush at video out should be disabled.\n\n"
-      "WARNING: as the flush was introduced to fix some issues when playing DVD still images, it is\n"
-      "likely that these issues may reappear in case they haven't been fixed differently meanwhile.\n"),
+    _("Video decoder is flushed when it hasn't delivered new frames for quite a while.\n"
+      "Turning this off fixes some temporary image distortion.\n"
+      "But it may also add some issues with DVD still images.\n"),
     20, video_out_update_disable_flush_from_video_out, this);
 
   /*
