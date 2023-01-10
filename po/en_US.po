@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib.hg\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2022-11-02 20:48+0100\n"
+"POT-Creation-Date: 2023-01-09 23:50+0100\n"
 "PO-Revision-Date: 2009-01-15 19:04+0000\n"
 "Last-Translator: Not translated <null@example.com>\n"
 "Language-Team: en_US <none>\n"
@@ -3742,6 +3742,17 @@ msgstr ""
 msgid "DVB subtitle decoder plugin"
 msgstr ""
 
+#: src/spu_dec/spudvb_decoder.c src/spu_dec/sputext_demuxer.c
+msgid "default duration of subtitle display in seconds"
+msgstr ""
+
+#: src/spu_dec/spudvb_decoder.c src/spu_dec/sputext_demuxer.c
+msgid ""
+"Some subtitle formats do not explicitly give a duration for each subtitle. "
+"For these, you can set a default duration here. Setting to zero will result "
+"in the subtitle being shown until the next one takes over."
+msgstr ""
+
 #: src/spu_dec/sputext_decoder.c
 msgid "external subtitle decoder plugin"
 msgstr ""
@@ -3809,17 +3820,6 @@ msgstr ""
 
 #: src/spu_dec/sputext_demuxer.c
 msgid "sputext demuxer plugin"
-msgstr ""
-
-#: src/spu_dec/sputext_demuxer.c
-msgid "default duration of subtitle display in seconds"
-msgstr ""
-
-#: src/spu_dec/sputext_demuxer.c
-msgid ""
-"Some subtitle formats do not explicitly give a duration for each subtitle. "
-"For these, you can set a default duration here. Setting to zero will result "
-"in the subtitle being shown until the next one takes over."
 msgstr ""
 
 #: src/spu_dec/xine_cc_decoder.c
@@ -5931,18 +5931,10 @@ msgstr ""
 
 #: src/xine-engine/video_out.c
 msgid ""
-"video out causes a decoder flush when video out runs out of frames for "
-"displaying,\n"
-"because the decoder hasn't deliverd new frames for quite a while.\n"
-"flushing the decoder causes decoding errors for images decoded after the "
-"flush.\n"
-"to avoid the decoding errors, decoder flush at video out should be "
-"disabled.\n"
-"\n"
-"WARNING: as the flush was introduced to fix some issues when playing DVD "
-"still images, it is\n"
-"likely that these issues may reappear in case they haven't been fixed "
-"differently meanwhile.\n"
+"Video decoder is flushed when it hasn't delivered new frames for quite a "
+"while.\n"
+"Turning this off fixes some temporary image distortion.\n"
+"But it may also add some issues with DVD still images.\n"
 msgstr ""
 
 #: src/xine-engine/video_out.c
@@ -6048,17 +6040,9 @@ msgstr ""
 
 #: src/xine-engine/xine.c
 msgid ""
-"when watching live tv a discontinuity happens for example about every 26.5 "
-"hours due to a pts wrap.\n"
-"flushing the decoder at that time causes decoding errors for images after "
-"the pts wrap.\n"
-"to avoid the decoding errors, decoder flush at discontinuity should be "
-"disabled.\n"
-"\n"
-"WARNING: as the flush was introduced to fix some issues when playing DVD "
-"still images, it is\n"
-"likely that these issues may reappear in case they haven't been fixed "
-"differently meanwhile.\n"
+"Video decoder is flushed at timeline jumps.\n"
+"Turning this off fixes occasional image distortion with DVB (TV).\n"
+"But it may also add some issues with DVD still images.\n"
 msgstr ""
 
 #: src/xine-engine/xine.c
