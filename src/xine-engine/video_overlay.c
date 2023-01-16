@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -402,9 +402,6 @@ static int32_t video_overlay_add_event (video_overlay_manager_t *this_gen, void 
      * SHOW(5) [HIDE and] SHOW(7) HIDE(11). */
     uint32_t free_event = 255;
 
-    /* optimize */
-    if (event->vpts < this->event.first_vpts)
-        this->event.first_vpts = event->vpts;
     /* memcpy everything except the actual image */
     new_event->event_type = event->event_type;
     new_event->vpts = event->vpts;
@@ -418,6 +415,9 @@ static int32_t video_overlay_add_event (video_overlay_manager_t *this_gen, void 
     new_event->object.overlay = new_overlay;
 
     pthread_mutex_lock (&this->event.mutex_wait);
+    /* optimize */
+    if (event->vpts < this->event.first_vpts)
+        this->event.first_vpts = event->vpts;
     if (new_event->event_type == OVERLAY_EVENT_HIDE) {
       free_event = this->event.last_hide[new_event->object.handle];
       this->event.last_hide[new_event->object.handle] = u;
