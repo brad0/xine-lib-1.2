@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2021 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -464,8 +464,10 @@ static int dvbspeed_put (xine_nbc_fifo_info_t *fifo_info) {
       if ((all_fill > this->dvbs_center) || (100 * used > 73 * fifo_info->fifo->buffer_pool_capacity)) {
         /* DVB streams usually mux video > 0.5 seconds earlier than audio
          * to give slow TVs time to decode and present in sync. Take care
-         * of unusual high delays of some DVB-T streams. */
-        if (this->audio.last_in_pts && this->video.last_in_pts) {
+         * of unusual high delays of some DVB-T streams when we are going
+         * to watch video fill. */
+        this->dvbs_center = 2 * 90000;
+        if (this->audio.last_in_pts && this->video.last_in_pts && (fifo_info->type == BUF_VIDEO_BASE)) {
           int64_t d = this->video.last_in_pts - this->audio.last_in_pts + 110000;
           if ((d < 3 * 90000) && (d > this->dvbs_center))
             this->dvbs_center = d;
