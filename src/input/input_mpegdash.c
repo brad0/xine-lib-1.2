@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2021-2022 the xine project
+ * Copyright (C) 2021-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
