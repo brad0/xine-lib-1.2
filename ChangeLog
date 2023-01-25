@@ -1,8 +1,9 @@
-xine-lib (1.2.13) 2023-??-??
+xine-lib (1.2.13) 2023-01-25
   * Add dav1d 1.0.0 support.
   * Add user video frame rate limiter.
   * Add xine_query_stream_info ().
   * Add user OpenGL2 scale modes.
+  - Add xine timespec tools.
   * FFmpeg compatibility update.
   * Update german translation.
   * Improved DVB subtitle support.
