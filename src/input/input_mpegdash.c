@@ -110,7 +110,8 @@ typedef struct mpd_input_plugin_s {
 
   struct {
     pthread_mutex_t mutex;
-    struct timespec avail_start, play_start; /** << since 1970 */
+    struct timespec avail_start, play_start; /** << from stream, since 1970 */
+    struct timespec sys_lag; /** << sys_time_at_play_start - play_start */
     int             lag;  /** pts */
     uint32_t        type;
     int             init;
@@ -312,7 +313,9 @@ static int mpd_set_start_time (mpd_input_plugin_t *this) {
 
   if (!this->side_index) { /* main */
     char buf[256];
-    struct timespec play_start = {0, 0};
+    struct timespec play_start, sys_start = {0, 0};
+    int64_t slag1;
+    int slag2;
     xine_rats_t fd;
     int l;
 
@@ -328,10 +331,18 @@ static int mpd_set_start_time (mpd_input_plugin_t *this) {
     if (l <= 0)
       return 0;
     buf[l] = 0;
-    if (xine_ts_from_string (&play_start, buf))
-      return 0;
-    xine_gettime (&play_start);
+    xine_gettime (&sys_start);
+    play_start = sys_start;
+    xine_ts_from_string (&play_start, buf);
+    xine_ts_sub (&sys_start, &play_start);
     this->frag_index = 1;
+    slag1 = xine_ts_to_timebase (&sys_start, 1000);
+    slag2 = slag1 % 1000;
+    slag1 /= 1000;
+    slag2 = slag2 < 0 ? -slag2 : slag2;
+    xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
+      "input_mpegdash.%d: local system clock off by %" PRId64 ".%03d s.\n",
+      (int)this->side_index, slag1, slag2);
     /* heavy magic ;-) */
     {
       int64_t diff;
@@ -349,12 +360,14 @@ static int mpd_set_start_time (mpd_input_plugin_t *this) {
       pthread_mutex_lock (&this->sync.mutex);
       this->info.fd = fd;
       this->sync.play_start = play_start;
+      this->sync.sys_lag = sys_start;
       this->sync.lag = this->lag;
       this->sync.type = this->info.type;
       pthread_mutex_unlock (&this->sync.mutex);
     } else {
       this->info.fd = fd;
       this->sync.play_start = play_start;
+      this->sync.sys_lag = sys_start;
       this->sync.lag = this->lag;
       this->sync.type = this->info.type;
     }
@@ -367,12 +380,14 @@ static int mpd_set_start_time (mpd_input_plugin_t *this) {
       pthread_mutex_lock (&this->sync.mutex);
       this->sync.avail_start = main_input->sync.avail_start;
       this->sync.play_start = main_input->sync.play_start;
+      this->sync.sys_lag = main_input->sync.sys_lag;
       this->sync.lag = main_input->sync.lag;
       this->sync.type = main_input->sync.type;
       pthread_mutex_unlock (&this->sync.mutex);
     } else {
       this->sync.avail_start = main_input->sync.avail_start;
       this->sync.play_start = main_input->sync.play_start;
+      this->sync.sys_lag = main_input->sync.sys_lag;
       this->sync.lag = main_input->sync.lag;
       this->sync.type = main_input->sync.type;
     }
@@ -425,6 +440,7 @@ static int mpd_set_frag_index (mpd_input_plugin_t *this, uint32_t index, int wai
       next.tv_sec = diff / 1000;
       next.tv_nsec = (diff % 1000) * 1000000;
       xine_ts_add (&next, &this->sync.play_start);
+      xine_ts_add (&next, &this->sync.sys_lag);
       xine_ts_sub (&next, &now);
       ms = xine_ts_to_timebase (&next, 1000);
       if ((ms > 0) && (ms < 100000)) {
@@ -1423,4 +1439,3 @@ void *input_mpegdash_init_class (xine_t *xine, const void *data) {
 
   return this;
 }
-
