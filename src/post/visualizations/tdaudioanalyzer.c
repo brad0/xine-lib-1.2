@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2016-2022 the xine project
+ * Copyright (C) 2016-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -328,7 +328,7 @@ static void tdaan_draw_text (vo_frame_t *frame, int x, int y, const char *s) {
   };
   const uint8_t *z = (const uint8_t *)s;
   uint32_t down = frame->pitches[0];
-  uint32_t *p = (uint32_t *)(frame->base[0] + down * y + ((x >> 1) << 2));
+  uint32_t *p = (uint32_t *)ASSUME_ALIGNED_2 (frame->base[0] + down * y + ((x >> 1) << 2), 4);
   down /= 4;
   while (*z) {
     int n = map[*z++];
@@ -456,7 +456,7 @@ static void tdaan_draw_rect (vo_frame_t *frame, int x, int y, int width, int hei
   x &= ~1;
   width += 1;
   width &= ~1;
-  q = (uint32_t *)(frame->base[0] + y * frame->pitches[0] + x * 2);
+  q = (uint32_t *)ASSUME_ALIGNED_2 (frame->base[0] + y * frame->pitches[0] + x * 2, 4);
 
   {
     size_t rest = (frame->pitches[0] - width * 2) / 4;
