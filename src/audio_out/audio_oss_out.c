@@ -735,7 +735,7 @@ static ao_driver_t *open_plugin (audio_driver_class_t *class_gen, const void *da
 				       _("Specifies the base part of the audio device name, "
 					 "to which the OSS device number is appended to get the "
 					 "full device name.\nSelect \"auto\" if you want xine to "
-					 "auto detect the corret setting."),
+					 "auto detect the correct setting."),
 					10, NULL, NULL);
   /* devname_num is the N in '/dev[/sound]/dsp[N]'. Set to -1 for nothing */
   devname_num = config->register_num(config, "audio.device.oss_device_number", -1,
