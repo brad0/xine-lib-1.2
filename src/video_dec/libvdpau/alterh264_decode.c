@@ -1,5 +1,5 @@
 /* kate: space-indent on; indent-width 2; mixedindent off; indent-mode cstyle; remove-trailing-space on;
- * Copyright (C) 2008-2022 the xine project
+ * Copyright (C) 2008-2023 the xine project
  * Copyright (C) 2008 Christophe Thommeret <hftom@free.fr>
  *
  * This file is part of xine, a free video player.
@@ -623,7 +623,7 @@ void *h264_alter_init_plugin (xine_t * xine, const void *data) {
     .identifier  = "vdpau_h264_alter",
     .description =
       N_
-      ("vdpau_h264_alter: H264 decoder plugin using VDPAU hardware decoding.\n"
+      ("Alternative H264 decoder plugin using VDPAU hardware decoding.\n"
        "Must be used along with video_out_vdpau."),
     .dispose = NULL,
   };

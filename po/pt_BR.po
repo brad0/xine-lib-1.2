@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 0.9.13\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2023-01-23 22:22+0100\n"
+"POT-Creation-Date: 2023-02-11 05:52+0100\n"
 "PO-Revision-Date: 2002-01-22 18:31GMT-3\n"
 "Last-Translator: Marcelo Roberto Jimenez <mroberto@cetuc.puc-rio.br>\n"
 "Language-Team: Portuguese (Brazilian) <pt_BR@li.org>\n"
@@ -3125,7 +3125,7 @@ msgid "VCD read-ahead caching?"
 msgstr ""
 
 #: src/input/vcd/xineplug_inp_vcd.c
-msgid "Class may lead to jerky playback on low-end machines."
+msgid "May lead to jerky playback on low-end machines."
 msgstr ""
 
 #: src/input/vcd/xineplug_inp_vcd.c
@@ -4081,31 +4081,31 @@ msgstr ""
 
 #: src/video_dec/libvdpau/alterh264_decode.c
 msgid ""
-"vdpau_h264_alter: H264 decoder plugin using VDPAU hardware decoding.\n"
+"Alternative H264 decoder plugin using VDPAU hardware decoding.\n"
 "Must be used along with video_out_vdpau."
 msgstr ""
 
 #: src/video_dec/libvdpau/vdpau_h264.c
 msgid ""
-"vdpau_h264: h264 decoder plugin using VDPAU hardware decoding.\n"
+"H264 decoder plugin using VDPAU hardware decoding.\n"
 "Must be used along with video_out_vdpau."
 msgstr ""
 
 #: src/video_dec/libvdpau/vdpau_mpeg12.c
 msgid ""
-"vdpau_mpeg12: mpeg1/2 decoder plugin using VDPAU hardware decoding.\n"
+"MPEG1/2 decoder plugin using VDPAU hardware decoding.\n"
 "Must be used along with video_out_vdpau."
 msgstr ""
 
 #: src/video_dec/libvdpau/vdpau_mpeg4.c
 msgid ""
-"vdpau_mpeg4: mpeg4 part 2 decoder plugin using VDPAU hardware decoding.\n"
+"MPEG4 part 2 decoder plugin using VDPAU hardware decoding.\n"
 "Must be used along with video_out_vdpau."
 msgstr ""
 
 #: src/video_dec/libvdpau/vdpau_vc1.c
 msgid ""
-"vdpau_vc1: vc1 decoder plugin using VDPAU hardware decoding.\n"
+"VC-1/WMV3 decoder plugin using VDPAU hardware decoding.\n"
 "Must be used along with video_out_vdpau."
 msgstr ""
 
