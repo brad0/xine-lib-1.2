@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2012 Edgar Hucek <gimli|@dark-green.com>
- * Copyright (C) 2012-2020 xine developers
+ * Copyright (C) 2012-2023 xine developers
  *
  * This file is part of xine, a free video player.
  *
@@ -217,6 +217,7 @@ struct vaapi_driver_s {
 
   /* subpicture */
   VAImageFormat       *va_subpic_formats;
+  unsigned int        *va_subpic_flags;
   int                 va_num_subpic_formats;
   VAImage             va_subpic_image;
   VASubpictureID      va_subpic_id;
@@ -890,6 +891,7 @@ static void vaapi_init_subpicture(vaapi_driver_t *this) {
   this->overlay_bitmap_size = 0;
 
   this->va_subpic_formats     = NULL;
+  this->va_subpic_flags       = NULL;
   this->va_num_subpic_formats = 0;
 }
 
@@ -2647,7 +2649,8 @@ static void vaapi_dispose_locked (vaapi_driver_t *this) {
 
   UNLOCK_DISPLAY (this);
 
-  _x_freep(&this->va_subpic_formats);
+  _x_freep (&this->va_subpic_formats);
+  _x_freep (&this->va_subpic_flags);
   this->va_num_subpic_formats = 0;
 
   pthread_mutex_unlock(&this->vaapi_lock);
@@ -2820,12 +2823,18 @@ static int vaapi_initialize(vaapi_driver_t *this, int visual_type, const void *v
   vaapi_set_background_color(this);
   vaapi_display_attribs(this);
 
-  fmt_count = vaMaxNumSubpictureFormats( this->va_context->va_display );
-  this->va_subpic_formats = calloc( fmt_count, sizeof(*this->va_subpic_formats) );
+  fmt_count = vaMaxNumSubpictureFormats (this->va_context->va_display);
+  if (fmt_count > 0) {
+    this->va_subpic_formats = calloc (fmt_count, sizeof (*this->va_subpic_formats));
+    this->va_subpic_flags   = calloc (fmt_count, sizeof (*this->va_subpic_flags));
 
-  vaStatus = vaQuerySubpictureFormats( this->va_context->va_display, this->va_subpic_formats, 0, &this->va_num_subpic_formats );
-  if(!vaapi_check_status(this, vaStatus, "vaQuerySubpictureFormats()"))
-    return 0;
+    vaStatus = vaQuerySubpictureFormats (this->va_context->va_display,
+      this->va_subpic_formats, this->va_subpic_flags, &this->va_num_subpic_formats);
+    if (!vaapi_check_status (this, vaStatus, "vaQuerySubpictureFormats()"))
+      return 0;
+  } else {
+    this->va_num_subpic_formats = 0;
+  }
 
   if(vaapi_init_internal(this, SW_CONTEXT_INIT_FORMAT, SW_WIDTH, SW_HEIGHT) != VA_STATUS_SUCCESS)
     return 0;
