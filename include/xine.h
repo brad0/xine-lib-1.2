@@ -988,8 +988,13 @@ int xine_get_spu_lang   (xine_stream_t *stream, int channel,
  * some or all of this information may be unavailable or incorrect
  * (e.g. live network streams may not have a valid length)
  *
- * returns 1 on success, 0 on failure (data was not updated,
- * probably because it's not known yet... try again later)
+ * return:
+ * 2: still playing the tail of the previous stream before
+ *    a pending gapless switch, info is valid for that
+ *    (libxine 1.2.14+):
+ * 1: success,
+ * 0: failure (data was not updated, probably because
+ *    it's not known yet... try again later).
  */
 int  xine_get_pos_length (xine_stream_t *stream,
 			  int *pos_stream,  /* 0..65535     */

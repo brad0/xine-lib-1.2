@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -119,6 +119,7 @@ static void *video_decoder_loop (void *stream_gen) {
   xine_ticket_t   *running_ticket = xine->port_ticket;
   int              running = 1;
   int              restart = 1;
+  int              seek_count;
   int              streamtype;
   int              prof_video_decode = -1;
   int              prof_spu_decode = -1;
@@ -154,6 +155,10 @@ static void *video_decoder_loop (void *stream_gen) {
 
   spu_track_map[0] = SPU_TRACK_MAP_END;
 
+  pthread_mutex_lock (&stream->first_frame.lock);
+  seek_count = stream->first_frame.seek_count;
+  pthread_mutex_unlock (&stream->first_frame.lock);
+
   running_ticket->acquire (running_ticket, 0);
 
   while (running) {
@@ -165,7 +170,7 @@ static void *video_decoder_loop (void *stream_gen) {
     buf = stream->s.video_fifo->tget (stream->s.video_fifo, running_ticket);
 
     _x_extra_info_merge (stream->video_decoder_extra_info, buf->extra_info);
-    stream->video_decoder_extra_info->seek_count = stream->video_seek_count;
+    stream->video_decoder_extra_info->seek_count = seek_count;
 
     lprintf ("got buffer 0x%08x\n", buf->type);
 
@@ -500,9 +505,6 @@ static void *video_decoder_loop (void *stream_gen) {
 
           case BUFTYPE_SUB (BUF_CONTROL_RESET_DECODER):
             _x_extra_info_reset (stream->video_decoder_extra_info);
-            /* bump seek count, and inform audio decoder about this. */
-            stream->video_seek_count += 1;
-            (void)stream->s.audio_fifo->size (stream->s.audio_fifo);
             /* running_ticket->acquire(running_ticket, 0); */
             if (stream->video_decoder_plugin)
               stream->video_decoder_plugin->reset (stream->video_decoder_plugin);
@@ -526,7 +528,14 @@ static void *video_decoder_loop (void *stream_gen) {
 
           case BUFTYPE_SUB (BUF_CONTROL_NEWPTS):
             lprintf ("new pts %"PRId64"\n", buf->disc_off);
-            t = (buf->decoder_flags & BUF_FLAG_SEEK) ? DISC_STREAMSEEK : DISC_ABSOLUTE;
+            if (buf->decoder_flags & BUF_FLAG_SEEK) {
+              pthread_mutex_lock (&stream->first_frame.lock);
+              seek_count = stream->first_frame.seek_count;
+              pthread_mutex_unlock (&stream->first_frame.lock);
+              t = DISC_STREAMSEEK;
+            } else {
+              t = DISC_ABSOLUTE;
+            }
           handle_disc:
             if (stream->video_decoder_plugin) {
               /* running_ticket->acquire(running_ticket, 0); */

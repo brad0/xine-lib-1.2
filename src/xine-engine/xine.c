@@ -181,12 +181,11 @@ void xine_current_extra_info_set (xine_stream_private_t *stream, const extra_inf
   }
 }
 
-static int xine_current_extra_info_get (xine_stream_private_t *stream, extra_info_t *info) {
+static void xine_current_extra_info_get (xine_stream_private_t *stream, extra_info_t *info) {
   int index = xine_refs_get (&stream->current_extra_info_index);
   const extra_info_t *a = &stream->current_extra_info[index & (XINE_NUM_CURR_EXTRA_INFOS - 1)];
 
   *info = *a;
-  return stream->video_seek_count;
 }
   
 #define XINE_TICKET_FLAG_PAUSE (int)0x40000000
@@ -1091,6 +1090,7 @@ xine_stream_t *xine_stream_new (xine_t *this, xine_audio_port_t *ao, xine_video_
   stream->query_input_plugins[0]   = NULL;
   stream->query_input_plugins[1]   = NULL;
   stream->seekable                 = 0;
+  stream->first_frame.seek_count   = 0;
   {
     int i;
     for (i = 1; i < XINE_NUM_SIDE_STREAMS; i++)
@@ -2081,7 +2081,7 @@ static int open_internal (xine_stream_private_t *stream, const char *mrl, input_
                        demux_class->description));
   }
 
-  _x_extra_info_reset( stream->current_extra_info );
+  xine_current_extra_info_reset (stream);
   _x_extra_info_reset( stream->video_decoder_extra_info );
   _x_extra_info_reset( stream->audio_decoder_extra_info );
 
@@ -2247,7 +2247,7 @@ static void wait_first_frame (xine_stream_private_t *stream) {
 static int play_internal (xine_stream_private_t *stream, int start_pos, int start_time) {
   xine_private_t *xine = (xine_private_t *)stream->s.xine;
   int        flush;
-  int        first_frame_flag = 3;
+  int        first_frame_flag = 3, seek_count;
   int        demux_status;
   uint32_t   input_is_seekable = 1;
   struct     timespec ts1 = {0, 0}, ts2 = {0, 0};
@@ -2261,6 +2261,10 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
     xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
       "play_internal (%d.%03d, %d)\n", start_time / 1000, start_time % 1000, start_pos);
   }
+
+  pthread_mutex_lock (&stream->first_frame.lock);
+  seek_count = ++stream->first_frame.seek_count;
+  pthread_mutex_unlock (&stream->first_frame.lock);
 
   /* list the streams (master and sides) with a demux. */
   {
@@ -2473,10 +2477,11 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
   wait_first_frame (stream);
   {
     extra_info_t info;
-    int video_seek_count = xine_current_extra_info_get (stream, &info);
-    if (info.seek_count != video_seek_count)
+
+    xine_current_extra_info_get (stream, &info);
+    if (info.seek_count != seek_count)
     xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG, "play_internal: warning: seek count still %d != %d.\n",
-      info.seek_count, video_seek_count);
+      info.seek_count, seek_count);
   }
 
   if (stream->s.xine->verbosity >= XINE_VERBOSITY_DEBUG) {
@@ -3216,7 +3221,7 @@ int _x_get_speed (xine_stream_t *stream) {
 int xine_get_pos_length (xine_stream_t *s, int *pos_stream, int *pos_time, int *length_time) {
   xine_stream_private_t *stream = (xine_stream_private_t *)s;
   extra_info_t info;
-  int normpos, timepos;
+  int res, seek_count;
 
   stream = stream->side_streams[0];
   pthread_mutex_lock (&stream->frontend_lock);
@@ -3239,34 +3244,39 @@ int xine_get_pos_length (xine_stream_t *s, int *pos_stream, int *pos_time, int *
     }
   }
   xine_current_extra_info_get (stream, &info);
-  if (info.seek_count != stream->video_seek_count) {
+  /* this is only changed with frontend lock held -> safe to read here. */
+  seek_count = stream->first_frame.seek_count;
+  if (info.seek_count == seek_count) {
+    res = 1;
+  } else if (info.seek_count == seek_count - 1) {
+    /* this may happen shortly after stream start. */
+    res = 2;
+  } else {
     pthread_mutex_unlock (&stream->frontend_lock);
     return 0; /* position not yet known */
   }
-  normpos = info.input_normpos;
-  timepos = info.input_time;
 
   if (length_time) {
-    int length = 0;
+    int length = info.total_time;
     /* frontend lock prevents demux unload. To be very precise, we would need to
      * suspend demux here as well, and trash performance :-/
      * Well. Demux either knows length from the start, and value is constant.
      * Or, it grows with current position. We can do that, too. */
-    if (stream->demux.plugin)
+    if (!length && (res == 1) && stream->demux.plugin)
       length = stream->demux.plugin->get_stream_length (stream->demux.plugin);
     pthread_mutex_unlock (&stream->frontend_lock);
-    if ((length > 0) && (length < timepos))
-      length = timepos;
+    if ((length > 0) && (length < info.input_time))
+      length = info.input_time;
     *length_time = length;
   } else {
     pthread_mutex_unlock (&stream->frontend_lock);
   }
 
   if (pos_stream)
-    *pos_stream = normpos;
+    *pos_stream = info.input_normpos;
   if (pos_time)
-    *pos_time = timepos;
-  return 1;
+    *pos_time = info.input_time;
+  return res;
 }
 
 static int _x_get_current_frame_data (xine_stream_t *stream,
@@ -4052,4 +4062,3 @@ int _x_keyframes_set (xine_stream_t *s, xine_keyframes_entry_t *list, int size) 
     "keyframes: got %d of them.\n", stream->index.used);
   return 0;
 }
-

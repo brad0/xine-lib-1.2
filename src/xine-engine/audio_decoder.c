@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2021 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -51,6 +51,7 @@ static void *audio_decoder_loop (void *stream_gen) {
   buf_element_t   *headers_first = NULL, **headers_add = &headers_first, *headers_replay = NULL;
   int              running = 1;
   int              prof_audio_decode = -1;
+  int              seek_count;
   uint32_t         buftype_unknown = 0;
   int              audio_channel_user = stream->audio_channel_user;
   int              headers_num = 0;
@@ -76,6 +77,10 @@ static void *audio_decoder_loop (void *stream_gen) {
 
   audio_track_map[0] = AUDIO_TRACK_MAP_END;
 
+  pthread_mutex_lock (&stream->first_frame.lock);
+  seek_count = stream->first_frame.seek_count;
+  pthread_mutex_unlock (&stream->first_frame.lock);
+
   running_ticket->acquire (running_ticket, 0);
 
   while (running) {
@@ -91,7 +96,7 @@ static void *audio_decoder_loop (void *stream_gen) {
     lprintf ("audio_loop: got package pts = %"PRId64", type = %08x\n", buf->pts, buf->type);
 
     _x_extra_info_merge( stream->audio_decoder_extra_info, buf->extra_info );
-    stream->audio_decoder_extra_info->seek_count = stream->video_seek_count;
+    stream->audio_decoder_extra_info->seek_count = seek_count;
 
     switch (BUFTYPE_BASE (buf->type)) {
 
@@ -387,7 +392,14 @@ static void *audio_decoder_loop (void *stream_gen) {
             goto handle_disc;
 
           case BUFTYPE_SUB (BUF_CONTROL_NEWPTS):
-            t = (buf->decoder_flags & BUF_FLAG_SEEK) ? DISC_STREAMSEEK : DISC_ABSOLUTE;
+            if (buf->decoder_flags & BUF_FLAG_SEEK) {
+              pthread_mutex_lock (&stream->first_frame.lock);
+              seek_count = stream->first_frame.seek_count;
+              pthread_mutex_unlock (&stream->first_frame.lock);
+              t = DISC_STREAMSEEK;
+            } else {
+              t = DISC_ABSOLUTE;
+            }
           handle_disc:
             if (stream->audio_decoder_plugin) {
               /* running_ticket->acquire(running_ticket, 0); */
@@ -628,4 +640,3 @@ int _x_get_audio_channel (xine_stream_t *s) {
 
   return stream ? (stream->audio_type & 0xFFFF) : 0;
 }
-
