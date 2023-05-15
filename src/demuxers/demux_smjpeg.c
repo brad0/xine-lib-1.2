@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -251,6 +251,7 @@ static int demux_smjpeg_send_chunk(demux_plugin_t *this_gen) {
       if( this->input_length )
         buf->extra_info->input_normpos = (int)( (double) current_file_pos * 65535 / this->input_length);
       buf->extra_info->input_time = pts / 90;
+      buf->extra_info->total_time = this->duration;
       buf->pts = pts;
 
       if (this->last_frame_pts) {

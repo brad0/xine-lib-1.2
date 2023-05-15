@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2004-2022 the xine project
+ * Copyright (C) 2004-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -865,6 +865,7 @@ static int read_flv_packet(demux_flv_t *this, int preview) {
       buf->type = buf_type;
       buf->pts  = buf_pts;
       buf->extra_info->input_time = pts;
+      buf->extra_info->total_time = this->length;
       if (size > 0)
         buf->extra_info->input_normpos = normpos;
       buf->size = remaining_bytes > buf->max_size ? buf->max_size : remaining_bytes;

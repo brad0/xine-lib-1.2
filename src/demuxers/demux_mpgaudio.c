@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -637,6 +637,8 @@ static int parse_frame_payload(demux_mpgaudio_t *this,
     buf->extra_info->input_normpos = (this->cur_time * 65535.0f) / this->stream_length;
 
   buf->extra_info->input_time = this->cur_time;
+  if (this->stream_length > 0)
+    buf->extra_info->total_time = this->stream_length;
   buf->pts                    = pts;
   buf->size                   = this->cur_frame.size;
   buf->type                   = BUF_AUDIO_MPEG;

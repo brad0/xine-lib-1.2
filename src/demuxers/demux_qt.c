@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2001-2022 the xine project
+ * Copyright (C) 2001-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -3555,6 +3555,7 @@ static int demux_qt_send_chunk(demux_plugin_t *this_gen) {
       buf->type = trak->properties->codec_buftype;
       buf->pts = trak->frames[i].pts + (int64_t)trak->frames[i].ptsoffs + this->ptsoffs;
       buf->extra_info->input_time = qt_pts_2_msecs (buf->pts);
+      buf->extra_info->total_time = this->qt.msecs;
       buf->extra_info->input_normpos = qt_msec_2_normpos (this, buf->extra_info->input_time);
 
       buf->decoder_flags |= BUF_FLAG_FRAMERATE;
@@ -3615,6 +3616,7 @@ static int demux_qt_send_chunk(demux_plugin_t *this_gen) {
       buf = this->audio_fifo->buffer_pool_size_alloc (this->audio_fifo, remaining_sample_bytes);
       buf->type = trak->properties->codec_buftype;
       buf->extra_info->input_time = qt_pts_2_msecs (trak->frames[i].pts);
+      buf->extra_info->total_time = this->qt.msecs;
       buf->extra_info->input_normpos = qt_msec_2_normpos (this, buf->extra_info->input_time);
       /* The audio chunk is often broken up into multiple 8K buffers when
        * it is sent to the audio decoder. Only attach the proper timestamp

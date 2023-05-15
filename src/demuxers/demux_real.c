@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -1033,6 +1033,7 @@ static void real_parse_headers (demux_real_t *this) {
     buf->decoder_flags = BUF_FLAG_HEADER | BUF_FLAG_FRAME_END;
     buf->extra_info->input_normpos = 0;
     buf->extra_info->input_time    = 0;
+    buf->extra_info->total_time    = this->duration;
     buf->type = this->video_stream->buf_type;
     this->video_fifo->put (this->video_fifo, buf);
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -648,6 +648,8 @@ static int demux_flac_send_chunk(demux_plugin_t *this_gen) {
       buf->extra_info->input_normpos = normpos;
       buf->pts = pts;
       buf->extra_info->input_time = itime;
+      if (this->sample_rate)
+        buf->extra_info->total_time = (int64_t)this->total_samples * 1000 / this->sample_rate;
       pts = 0;
       itime = 0;
       this->audio_fifo->put (this->audio_fifo, buf);
@@ -685,6 +687,7 @@ static int demux_flac_send_chunk(demux_plugin_t *this_gen) {
     input_time_guess *= buf->extra_info->input_normpos;
     input_time_guess /= 65535;
     buf->extra_info->input_time = input_time_guess;
+    buf->extra_info->total_time = (int64_t)this->total_samples * 1000 / this->sample_rate;
   }
 
   if (this->input->read(this->input, buf->content, buf->size) !=

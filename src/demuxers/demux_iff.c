@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2004-2022 the xine project
+ * Copyright (C) 2004-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -829,6 +829,7 @@ static int demux_iff_send_chunk(demux_plugin_t *this_gen) {
           buf->extra_info->input_normpos = (int)((double)zw_pts * 65535 / input_length);
         buf->pts                        = zw_pts * 90000 / this->audio_bytes_per_second;
         buf->extra_info->input_time     = buf->pts / 90;
+        buf->extra_info->total_time     = this->running_time;
 
         if (remaining_sample_bytes > buf->max_size / this->audio_channels)
           buf->size                     = buf->max_size;
@@ -991,6 +992,8 @@ static int demux_iff_send_chunk(demux_plugin_t *this_gen) {
                                            65535 / this->input->get_length (this->input) );
         buf->pts                        = this->video_pts;
         buf->extra_info->input_time     = buf->pts / 90;
+        buf->extra_info->total_time     = this->running_time;
+
 
         if (size > buf->max_size) {
           buf->size = buf->max_size;

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2001-2022 the xine project
+ * Copyright (C) 2001-2023 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -216,6 +216,7 @@ static int demux_wav_send_chunk(demux_plugin_t *this_gen) {
       buf->extra_info->input_normpos = (int)((double)current_file_pos * 65535 / this->data_size);
     } while (0);
     buf->extra_info->input_time = current_pts / 90;
+    buf->extra_info->total_time = (int64_t) this->data_size * 1000 / this->wave->nAvgBytesPerSec;
     buf->pts = current_pts;
 
     if ((int)remaining_sample_bytes > buf->max_size)
@@ -442,3 +443,4 @@ void *demux_wav_init_plugin (xine_t *xine, const void *data) {
 
   return (void *)&demux_wav_class;
 }
+
