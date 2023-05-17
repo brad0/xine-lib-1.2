@@ -138,22 +138,19 @@ void _x_extra_info_reset( extra_info_t *extra_info ) {
 }
 
 void _x_extra_info_merge (extra_info_t *dst, const extra_info_t *src) {
-
   if (!src->invalid) {
-    if( src->input_normpos )
+    if (src->input_normpos)
       dst->input_normpos = src->input_normpos;
-
-    if( src->input_time )
+    if (src->input_time)
       dst->input_time = src->input_time;
-
-    if( src->frame_number )
+    if (src->frame_number)
       dst->frame_number = src->frame_number;
-
-    if( src->seek_count )
+    if (src->seek_count)
       dst->seek_count = src->seek_count;
-
-    if( src->vpts )
+    if (src->vpts)
       dst->vpts = src->vpts;
+    if (src->total_time)
+      dst->total_time = src->total_time;
   }
 }
 
@@ -165,17 +162,21 @@ static void xine_current_extra_info_reset (xine_stream_private_t *stream) {
   xine_refs_add (&stream->current_extra_info_index, 1);
 }
 
+#define _INT_NONZERO(_v) ((unsigned int)((_v) | (-(_v))) >> (8 * sizeof (_v) - 1))
+#define _INT64_NONZERO(_v) (unsigned int)((uint64_t)((_v) | (-(_v))) >> (8 * sizeof (_v) - 1))
 void xine_current_extra_info_set (xine_stream_private_t *stream, const extra_info_t *info) {
   if (!info->invalid) {
     int index = xine_refs_get (&stream->current_extra_info_index);
-    const extra_info_t *a = &stream->current_extra_info[index & (XINE_NUM_CURR_EXTRA_INFOS - 1)];
+    const extra_info_t *a[2] = {&stream->current_extra_info[index & (XINE_NUM_CURR_EXTRA_INFOS - 1)], info};
     extra_info_t *b = &stream->current_extra_info[(index + 1) & (XINE_NUM_CURR_EXTRA_INFOS - 1)];
 
-    b->input_normpos = info->input_normpos ? info->input_normpos : a->input_normpos;
-    b->input_time    = info->input_time    ? info->input_time    : a->input_time;
-    b->frame_number  = info->frame_number  ? info->frame_number  : a->frame_number;
-    b->seek_count    = info->seek_count    ? info->seek_count    : a->seek_count;
-    b->vpts          = info->vpts          ? info->vpts          : a->vpts;
+    b->input_normpos = a[_INT_NONZERO (a[1]->input_normpos)]->input_normpos;
+    b->input_time    = a[_INT_NONZERO (a[1]->input_time)]->input_time;
+    b->frame_number  = a[_INT_NONZERO (a[1]->frame_number)]->frame_number;
+    b->seek_count    = a[_INT_NONZERO (a[1]->seek_count)]->seek_count;
+    b->total_time    = a[_INT_NONZERO (a[1]->total_time)]->total_time;
+
+    b->vpts          = a[_INT64_NONZERO (a[1]->vpts)]->vpts;
 
     xine_refs_add (&stream->current_extra_info_index, 1);
   }
@@ -2082,8 +2083,6 @@ static int open_internal (xine_stream_private_t *stream, const char *mrl, input_
   }
 
   xine_current_extra_info_reset (stream);
-  _x_extra_info_reset( stream->video_decoder_extra_info );
-  _x_extra_info_reset( stream->audio_decoder_extra_info );
 
   /* assume handled for now. we will only know for sure after trying
    * to init decoders (which should happen when headers are sent)
@@ -2256,15 +2255,15 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
     uint32_t flags;
   } sides[XINE_NUM_SIDE_STREAMS + 1], *sp, *sp2;
 
-  if (stream->s.xine->verbosity >= XINE_VERBOSITY_DEBUG) {
-    xine_gettime (&ts1);
-    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
-      "play_internal (%d.%03d, %d)\n", start_time / 1000, start_time % 1000, start_pos);
-  }
-
   pthread_mutex_lock (&stream->first_frame.lock);
   seek_count = ++stream->first_frame.seek_count;
   pthread_mutex_unlock (&stream->first_frame.lock);
+
+  if (stream->s.xine->verbosity >= XINE_VERBOSITY_DEBUG) {
+    xine_gettime (&ts1);
+    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+      "play_internal (%d.%03d, %d): seek #%d.\n", start_time / 1000, start_time % 1000, start_pos, seek_count);
+  }
 
   /* list the streams (master and sides) with a demux. */
   {
@@ -2440,7 +2439,8 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
   pthread_mutex_unlock (&stream->first_frame.lock);
 
   /* before resuming the demuxer, reset current position information */
-  xine_current_extra_info_reset (stream);
+  if (flush)
+    xine_current_extra_info_reset (stream);
 
   /* now resume demuxer thread if it is running already */
   demux_status = 0;

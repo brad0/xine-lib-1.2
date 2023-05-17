@@ -118,8 +118,8 @@ static void *video_decoder_loop (void *stream_gen) {
   xine_private_t *xine = (xine_private_t *)stream->s.xine;
   xine_ticket_t   *running_ticket = xine->port_ticket;
   int              running = 1;
-  int              restart = 1;
   int              seek_count;
+  int              restart = 1;
   int              streamtype;
   int              prof_video_decode = -1;
   int              prof_spu_decode = -1;
@@ -155,8 +155,9 @@ static void *video_decoder_loop (void *stream_gen) {
 
   spu_track_map[0] = SPU_TRACK_MAP_END;
 
+  memset (stream->video_decoder_extra_info, 0, sizeof (*stream->video_decoder_extra_info));
   pthread_mutex_lock (&stream->first_frame.lock);
-  seek_count = stream->first_frame.seek_count;
+  stream->video_decoder_extra_info->seek_count = seek_count = stream->first_frame.seek_count;
   pthread_mutex_unlock (&stream->first_frame.lock);
 
   running_ticket->acquire (running_ticket, 0);
@@ -169,7 +170,16 @@ static void *video_decoder_loop (void *stream_gen) {
 
     buf = stream->s.video_fifo->tget (stream->s.video_fifo, running_ticket);
 
-    _x_extra_info_merge (stream->video_decoder_extra_info, buf->extra_info);
+    if (!buf->extra_info->invalid) {
+      if (buf->extra_info->input_normpos)
+        stream->video_decoder_extra_info->input_normpos = buf->extra_info->input_normpos;
+      if (buf->extra_info->input_time)
+        stream->video_decoder_extra_info->input_time = buf->extra_info->input_time;
+      if (buf->extra_info->frame_number)
+        stream->video_decoder_extra_info->frame_number = buf->extra_info->frame_number;
+      if (buf->extra_info->total_time)
+        stream->video_decoder_extra_info->total_time = buf->extra_info->total_time;
+    }
     stream->video_decoder_extra_info->seek_count = seek_count;
 
     lprintf ("got buffer 0x%08x\n", buf->type);
@@ -388,6 +398,10 @@ static void *video_decoder_loop (void *stream_gen) {
             break;
 
           case BUFTYPE_SUB (BUF_CONTROL_START):
+            stream->video_decoder_extra_info->input_normpos = 0;
+            stream->video_decoder_extra_info->input_time = 0;
+            stream->video_decoder_extra_info->frame_number = 0;
+            stream->video_decoder_extra_info->total_time = 0;
             /* decoder dispose might call port functions */
             /* running_ticket->acquire(running_ticket, 0); */
             if (stream->video_decoder_plugin) {
@@ -504,7 +518,6 @@ static void *video_decoder_loop (void *stream_gen) {
             break;
 
           case BUFTYPE_SUB (BUF_CONTROL_RESET_DECODER):
-            _x_extra_info_reset (stream->video_decoder_extra_info);
             /* running_ticket->acquire(running_ticket, 0); */
             if (stream->video_decoder_plugin)
               stream->video_decoder_plugin->reset (stream->video_decoder_plugin);
@@ -529,14 +542,14 @@ static void *video_decoder_loop (void *stream_gen) {
           case BUFTYPE_SUB (BUF_CONTROL_NEWPTS):
             lprintf ("new pts %"PRId64"\n", buf->disc_off);
             if (buf->decoder_flags & BUF_FLAG_SEEK) {
-              pthread_mutex_lock (&stream->first_frame.lock);
-              seek_count = stream->first_frame.seek_count;
-              pthread_mutex_unlock (&stream->first_frame.lock);
               t = DISC_STREAMSEEK;
             } else {
               t = DISC_ABSOLUTE;
             }
           handle_disc:
+            pthread_mutex_lock (&stream->first_frame.lock);
+            stream->video_decoder_extra_info->seek_count = seek_count = stream->first_frame.seek_count;
+            pthread_mutex_unlock (&stream->first_frame.lock);
             if (stream->video_decoder_plugin) {
               /* running_ticket->acquire(running_ticket, 0); */
               stream->video_decoder_plugin->discontinuity (stream->video_decoder_plugin);
