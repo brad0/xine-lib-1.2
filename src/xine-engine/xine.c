@@ -154,11 +154,17 @@ void _x_extra_info_merge (extra_info_t *dst, const extra_info_t *src) {
   }
 }
 
-static void xine_current_extra_info_reset (xine_stream_private_t *stream) {
+static void xine_current_extra_info_reset (xine_stream_private_t *stream, int seek_count) {
   int index = xine_refs_get (&stream->current_extra_info_index);
   extra_info_t *b = &stream->current_extra_info[(index + 1) & (XINE_NUM_CURR_EXTRA_INFOS - 1)];
 
-  memset (b, 0, sizeof (*b));
+  b->invalid = 0;
+  b->input_normpos = 0;
+  b->input_time = 0;
+  b->frame_number = 0;
+  b->total_time = 0;
+  b->vpts = 0;
+  b->seek_count = seek_count;
   xine_refs_add (&stream->current_extra_info_index, 1);
 }
 
@@ -733,7 +739,8 @@ static void set_speed_internal (xine_stream_private_t *stream, int speed) {
 
 /* SPEED_FLAG_IGNORE_CHANGE must be set in stream->speed_change_flags, when entering this function */
 static void stop_internal (xine_stream_private_t *stream) {
-  lprintf ("status before = %d\n", stream->status);
+  xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+    "stop_internal (%p).\n", (void *)stream);
 
   if (stream->side_streams[0] == stream)
     stream->demux.start_buffers_sent = 0;
@@ -765,7 +772,8 @@ static void stop_internal (xine_stream_private_t *stream) {
       }
     }
   }
-  lprintf ("done\n");
+  xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+    "stop_internal (%p): done.\n", (void *)stream);
 }
 
 /* force engine to run at normal speed. if you are about to grab a ticket,
@@ -847,6 +855,9 @@ static void close_internal (xine_stream_private_t *stream) {
   xine_stream_private_t *m = stream->side_streams[0];
   xine_private_t *xine = (xine_private_t *)m->s.xine;
   int flush = !m->gapless_switch && !m->finished_naturally;
+
+  xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+    "close_internal (%p, %s).\n", (void *)stream, flush ? "flush" : "gapless_switch");
 
   if (m->s.slave) {
     xine_close (m->s.slave);
@@ -936,6 +947,9 @@ static void close_internal (xine_stream_private_t *stream) {
   stream->spu_track_map_entries = 0;
 
   _x_keyframes_set (&stream->s, NULL, 0);
+
+  xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+    "close_internal (%p): done.\n", (void *)stream);
 }
 
 void xine_close (xine_stream_t *s) {
@@ -1052,7 +1066,7 @@ xine_stream_t *xine_stream_new (xine_t *this, xine_audio_port_t *ao, xine_video_
   xine_stream_private_t *stream;
   pthread_mutexattr_t attr;
 
-  xprintf (this, XINE_VERBOSITY_DEBUG, "xine_stream_new\n");
+  xprintf (this, XINE_VERBOSITY_DEBUG, "xine_stream_new ().\n");
 
   /* create a new stream object */
   stream = calloc (1, sizeof (*stream));
@@ -1211,6 +1225,7 @@ xine_stream_t *xine_stream_new (xine_t *this, xine_audio_port_t *ao, xine_video_
   /* register stream */
   xine_list_push_back (this->streams, &stream->s);
   pthread_mutex_unlock (&this->streams_lock);
+  xprintf (this, XINE_VERBOSITY_DEBUG, "xine_stream_new () = %p.\n", (void *)stream);
   return &stream->s;
 
   /* err_audio: */
@@ -1244,6 +1259,7 @@ xine_stream_t *xine_stream_new (xine_t *this, xine_audio_port_t *ao, xine_video_
   free (stream);
 
   err_null:
+  xprintf (this, XINE_VERBOSITY_DEBUG, "xine_stream_new () failed.\n");
   return NULL;
 }
 
@@ -1303,7 +1319,7 @@ xine_stream_t *xine_get_side_stream (xine_stream_t *master, int index) {
   if (s)
     return &s->s;
 
-  xprintf (m->s.xine, XINE_VERBOSITY_DEBUG, "xine_side_stream_new (%p, %d)\n", (void *)m, index);
+  xprintf (m->s.xine, XINE_VERBOSITY_DEBUG, "xine_side_stream_new (%p, %d).\n", (void *)m, index);
 
   /* create a new stream object */
   s = calloc (1, sizeof (*s));
@@ -1436,6 +1452,8 @@ xine_stream_t *xine_get_side_stream (xine_stream_t *master, int index) {
   xine_rwlock_wrlock (&m->info_lock);
   m->side_streams[index] = s;
   xine_rwlock_unlock (&m->info_lock);
+
+  xprintf (m->s.xine, XINE_VERBOSITY_DEBUG, "xine_side_stream_new (%p, %d) = %p.\n", (void *)m, index, (void *)s);
   return &s->s;
 }
 
@@ -1714,6 +1732,9 @@ static int open_internal (xine_stream_private_t *stream, const char *mrl, input_
   _xine_args_t _args;
   uint8_t *buf, *name, *args;
   int no_cache = 0;
+
+  xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+    "open_internal (%p, %s).\n", (void *)stream, mrl ? mrl : "NULL");
 
   if (!mrl) {
     xprintf (stream->s.xine, XINE_VERBOSITY_LOG, _("xine: error while parsing mrl\n"));
@@ -2082,7 +2103,8 @@ static int open_internal (xine_stream_private_t *stream, const char *mrl, input_
                        demux_class->description));
   }
 
-  xine_current_extra_info_reset (stream);
+  xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+    "open_internal (%p): demux OK.\n", (void *)stream);
 
   /* assume handled for now. we will only know for sure after trying
    * to init decoders (which should happen when headers are sent)
@@ -2094,7 +2116,19 @@ static int open_internal (xine_stream_private_t *stream, const char *mrl, input_
    * send and decode headers
    */
 
+  /* ARGH: demux_image sends whole image as preview at open_internal () time... */
+  if (stream->side_streams[0] == stream) {
+    pthread_mutex_lock (&stream->first_frame.lock);
+    stream->first_frame.seek_count++;
+    pthread_mutex_unlock (&stream->first_frame.lock);
+    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+      "open_internal (%p): seek #%d.\n", (void *)stream, stream->first_frame.seek_count);
+  }
+  /* ...right inside this. */
   stream->demux.plugin->send_headers (stream->demux.plugin);
+  /* people may call xine_get_pos_length () right after xine_open () to get stream length. */
+  if (stream->status != XINE_STATUS_PLAY)
+    xine_current_extra_info_reset (stream, stream->side_streams[0]->first_frame.seek_count);
 
   if (stream->demux.plugin->get_status (stream->demux.plugin) != DEMUX_OK) {
     if (stream->demux.plugin->get_status (stream->demux.plugin) == DEMUX_FINISHED) {
@@ -2119,8 +2153,11 @@ static int open_internal (xine_stream_private_t *stream, const char *mrl, input_
 
   _x_demux_control_headers_done (&stream->s);
 
-  stream->status = XINE_STATUS_STOP;
+  if (stream->status != XINE_STATUS_PLAY)
+    stream->status = XINE_STATUS_STOP;
 
+  xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+    "open_internal (%p): OK.\n", (void *)stream);
   lprintf ("done\n");
   return 1;
 }
@@ -2255,14 +2292,20 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
     uint32_t flags;
   } sides[XINE_NUM_SIDE_STREAMS + 1], *sp, *sp2;
 
-  pthread_mutex_lock (&stream->first_frame.lock);
-  seek_count = ++stream->first_frame.seek_count;
-  pthread_mutex_unlock (&stream->first_frame.lock);
+  /* ARGH: demux_image sends whole image as preview at open_internal () time. */
+  if (stream->status == XINE_STATUS_PLAY) {
+    pthread_mutex_lock (&stream->first_frame.lock);
+    seek_count = ++stream->first_frame.seek_count;
+    pthread_mutex_unlock (&stream->first_frame.lock);
+  } else {
+    seek_count = stream->first_frame.seek_count;
+  }
 
   if (stream->s.xine->verbosity >= XINE_VERBOSITY_DEBUG) {
     xine_gettime (&ts1);
     xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
-      "play_internal (%d.%03d, %d): seek #%d.\n", start_time / 1000, start_time % 1000, start_pos, seek_count);
+      "play_internal (%p, %d.%03d, %d): seek #%d...\n",
+      (void *)stream, start_time / 1000, start_time % 1000, start_pos, seek_count);
   }
 
   /* list the streams (master and sides) with a demux. */
@@ -2296,7 +2339,8 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
   }
   flush = (stream->s.master == &stream->s) && !stream->gapless_switch && !stream->finished_naturally;
   if (!flush)
-    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG, "play_internal: using gapless switch.\n");
+    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+      "play_internal (%p): using gapless switch.\n", (void *)stream);
 
   /* hint demuxer thread we want to interrupt it */
   sp = sides;
@@ -2364,7 +2408,8 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
     xine_gettime (&ts2);
     diff = (int)(ts2.tv_nsec - ts1.tv_nsec) / 1000000;
     diff += (ts2.tv_sec - ts1.tv_sec) * 1000;
-    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG, "play_internal: ...demux suspended after %dms.\n", diff);
+    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+      "play_internal (%p): ...demux suspended after %dms.\n", (void *)stream, diff);
   }
 
   /* set normal speed again (now that demuxer/input pair is suspended)
@@ -2440,7 +2485,7 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
 
   /* before resuming the demuxer, reset current position information */
   if (flush)
-    xine_current_extra_info_reset (stream);
+    xine_current_extra_info_reset (stream, -2);
 
   /* now resume demuxer thread if it is running already */
   demux_status = 0;
@@ -2480,8 +2525,9 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
 
     xine_current_extra_info_get (stream, &info);
     if (info.seek_count != seek_count)
-    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG, "play_internal: warning: seek count still %d != %d.\n",
-      info.seek_count, seek_count);
+      xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+        "play_internal (%p): warning: seek count still %d != %d.\n",
+        (void *)stream, info.seek_count, seek_count);
   }
 
   if (stream->s.xine->verbosity >= XINE_VERBOSITY_DEBUG) {
@@ -2489,7 +2535,8 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
     xine_gettime (&ts2);
     diff = (int)(ts2.tv_nsec - ts1.tv_nsec) / 1000000;
     diff += (ts2.tv_sec - ts1.tv_sec) * 1000;
-    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG, "play_internal: ...done after %dms.\n", diff);
+    xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+      "play_internal (%p): ...done after %dms.\n", (void *)stream, diff);
   }
 
   return 1;
@@ -2610,7 +2657,7 @@ void xine_dispose (xine_stream_t *s) {
   if (stream->side_streams[0] != stream)
     return;
 
-  xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG, "xine_dispose\n");
+  xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG, "xine_dispose (%p).\n", (void *)stream);
   stream->status = XINE_STATUS_QUIT;
 
   xine_close (&stream->s);
@@ -3967,7 +4014,7 @@ int _x_keyframes_add (xine_stream_t *s, xine_keyframes_entry_t *pos) {
     stream->index.size = KF_SIZE;
     pthread_mutex_unlock (&stream->index.lock);
     xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
-      "keyframes: build index while playing.\n");
+      "keyframes (%p): build index while playing.\n", (void *)stream);
     return 0;
   }
   /* enlarge buf */
@@ -4040,7 +4087,7 @@ int _x_keyframes_set (xine_stream_t *s, xine_keyframes_entry_t *list, int size) 
   pthread_mutex_lock (&stream->index.lock);
   if (stream->index.array) {
     xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
-      "keyframes: deleting index.\n");
+      "keyframes (%p): deleting index.\n", (void *)stream);
     free (stream->index.array);
   }
   stream->index.lastadd = 0;
@@ -4059,6 +4106,6 @@ int _x_keyframes_set (xine_stream_t *s, xine_keyframes_entry_t *list, int size) 
     memset (stream->index.array + size, 0, n * sizeof (xine_keyframes_entry_t));
   pthread_mutex_unlock (&stream->index.lock);
   xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
-    "keyframes: got %d of them.\n", stream->index.used);
+    "keyframes (%p): got %d of them.\n", (void *)stream, stream->index.used);
   return 0;
 }

@@ -402,6 +402,10 @@ static void *video_decoder_loop (void *stream_gen) {
             stream->video_decoder_extra_info->input_time = 0;
             stream->video_decoder_extra_info->frame_number = 0;
             stream->video_decoder_extra_info->total_time = 0;
+            /* ARGH: demux_image sends whole image as preview at open_internal () time. */
+            pthread_mutex_lock (&stream->first_frame.lock);
+            stream->video_decoder_extra_info->seek_count = seek_count = stream->first_frame.seek_count;
+            pthread_mutex_unlock (&stream->first_frame.lock);
             /* decoder dispose might call port functions */
             /* running_ticket->acquire(running_ticket, 0); */
             if (stream->video_decoder_plugin) {

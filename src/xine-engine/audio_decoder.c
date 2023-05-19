@@ -305,6 +305,10 @@ static void *audio_decoder_loop (void *stream_gen) {
             stream->audio_decoder_extra_info->input_time = 0;
             stream->audio_decoder_extra_info->frame_number = 0;
             stream->audio_decoder_extra_info->total_time = 0;
+            /* are there any early audio senders like demux_image? */
+            pthread_mutex_lock (&stream->first_frame.lock);
+            stream->audio_decoder_extra_info->seek_count = seek_count = stream->first_frame.seek_count;
+            pthread_mutex_unlock (&stream->first_frame.lock);
             /* decoder dispose might call port functions */
             /* running_ticket->acquire(running_ticket, 0); */
             if (stream->audio_decoder_plugin) {
