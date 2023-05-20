@@ -384,62 +384,54 @@ static void *vaapi_getdladdr (const char *s) {
 }
 
 /* Resolve opengl functions. */
-static void vaapi_get_functions(void *(*getProcAddress)(const GLubyte *),
-                                const char *ext2)
-{
-  static const struct {
-    void       *funcptr;
-    const char *extstr;
-    const char *funcnames[4];
-  } extfuncs[] = {
-    { &mpglBindTexture,
-      NULL,
-      { "glBindTexture", "glBindTextureARB", "glBindTextureEXT", NULL } },
-    { &mpglXBindTexImage,
-      "GLX_EXT_texture_from_pixmap",
-      {" glXBindTexImageEXT", NULL }, },
-    { &mpglXReleaseTexImage,
-      "GLX_EXT_texture_from_pixmap",
-      { "glXReleaseTexImageEXT", NULL} },
-    { &mpglXCreatePixmap,
-      "GLX_EXT_texture_from_pixmap",
-      { "glXCreatePixmap", NULL } },
-    { &mpglXDestroyPixmap,
-      "GLX_EXT_texture_from_pixmap",
-      { "glXDestroyPixmap", NULL } },
-    { &mpglGenPrograms, "_program",
-      { "glGenProgramsARB", NULL } },
-};
-
+static void vaapi_get_functions (void *(*getProcAddress)(const GLubyte *), const char *ext2) {
   const char *extensions;
   char *allexts;
-  size_t ext;
+  size_t l1, l2;
 
   if (!getProcAddress)
     getProcAddress = (void *)vaapi_getdladdr;
 
   /* special case, we need glGetString before starting to find the other functions */
-  mpglGetString = getProcAddress("glGetString");
+  mpglGetString = getProcAddress ("glGetString");
   if (!mpglGetString)
-      mpglGetString = glGetString;
+    mpglGetString = glGetString;
 
-  extensions = (const char *)mpglGetString(GL_EXTENSIONS);
-  if (!extensions) extensions = "";
-  if (!ext2) ext2 = "";
-  allexts = malloc(strlen(extensions) + strlen(ext2) + 2);
-  strcpy(allexts, extensions);
-  strcat(allexts, " ");
-  strcat(allexts, ext2);
+  extensions = (const char *)mpglGetString (GL_EXTENSIONS);
+  if (!extensions)
+    extensions = "";
+  if (!ext2)
+    ext2 = "";
+  l1 = strlen (extensions);
+  l2 = strlen (ext2);
+  allexts = malloc (l1 + 1 + l2 + 1);
+  memcpy (allexts, extensions, l1);
+  allexts[l1] = ' ';
+  memcpy (allexts + l1 + 1, ext2, l2);
+  allexts[l1 + 1 + l2] = 0;
   lprintf("vaapi_get_functions: OpenGL extensions string:\n%s\n", allexts);
-  for (ext = 0; ext < sizeof(extfuncs) / sizeof(extfuncs[0]); ext++) {
-    void *ptr = NULL;
-    int i;
-    if (!extfuncs[ext].extstr || strstr(allexts, extfuncs[ext].extstr)) {
-      for (i = 0; !ptr && extfuncs[ext].funcnames[i]; i++)
-        ptr = getProcAddress((const GLubyte *)extfuncs[ext].funcnames[i]);
-    }
-    *(void **)extfuncs[ext].funcptr = ptr;
+
+  mpglBindTexture = getProcAddress ((const GLubyte *)"glBindTexture");
+  if (!mpglBindTexture)
+    mpglBindTexture = getProcAddress ((const GLubyte *)"glBindTextureARB");
+  if (!mpglBindTexture)
+    mpglBindTexture = getProcAddress ((const GLubyte *)"glBindTextureEXT");
+  
+  mpglXBindTexImage = NULL;
+  mpglXReleaseTexImage = NULL;
+  mpglXCreatePixmap = NULL;
+  mpglXDestroyPixmap = NULL;
+  if (strstr (allexts, "GLX_EXT_texture_from_pixmap")) {
+    mpglXBindTexImage = getProcAddress ((const GLubyte *)"glXBindTexImageEXT");
+    mpglXReleaseTexImage = getProcAddress ((const GLubyte *)"glXReleaseTexImageEXT");
+    mpglXCreatePixmap = getProcAddress ((const GLubyte *)"glXCreatePixmap");
+    mpglXDestroyPixmap = getProcAddress ((const GLubyte *)"glXDestroyPixmap");
   }
+
+  mpglGenPrograms = NULL;
+  if (strstr (allexts, "_program"))
+    mpglGenPrograms = getProcAddress ((const GLubyte *)"glGenProgramsARB");
+
   lprintf("\n");
   free(allexts);
 }
@@ -655,6 +647,7 @@ static GLXFBConfig *get_fbconfig_for_depth(vaapi_driver_t *this, int depth)
 
         visual_depth = vi->depth;
         XFree(vi);
+        vi = NULL;
 
         if (visual_depth != depth)
             continue;
@@ -773,6 +766,7 @@ static int vaapi_glx_config_glx(vaapi_driver_t *this, unsigned int width, unsign
   glXMakeCurrent(this->display, None, NULL);
   this->gl_context = glXCreateContext (this->display, gl_vinfo, NULL, True);
   XFree(gl_vinfo);
+  gl_vinfo = NULL;
   if (this->gl_context) {
     if(!glXMakeCurrent (this->display, this->window, this->gl_context)) {
       xprintf(this->xine, XINE_VERBOSITY_LOG, LOG_MODULE " vaapi_glx_config_glx : error glXMakeCurrent\n");
@@ -808,6 +802,7 @@ static int vaapi_glx_config_glx(vaapi_driver_t *this, unsigned int width, unsign
     vaapi_get_functions(NULL, glxstr);
   }
   free(glxstr);
+  glxstr = NULL;
 
   glDisable(GL_DEPTH_TEST);
   glDepthMask(GL_FALSE);
@@ -1310,6 +1305,7 @@ static void vaapi_display_attribs(vaapi_driver_t *this) {
       }
     }
     free(display_attrs);
+    display_attrs = NULL;
   }
 
   if (this->have_user_csc_matrix) {
@@ -2824,16 +2820,30 @@ static int vaapi_initialize(vaapi_driver_t *this, int visual_type, const void *v
   vaapi_display_attribs(this);
 
   fmt_count = vaMaxNumSubpictureFormats (this->va_context->va_display);
-  if (fmt_count > 0) {
+  if ((unsigned int)(fmt_count - 1) < 256) {
     this->va_subpic_formats = calloc (fmt_count, sizeof (*this->va_subpic_formats));
     this->va_subpic_flags   = calloc (fmt_count, sizeof (*this->va_subpic_flags));
 
     vaStatus = vaQuerySubpictureFormats (this->va_context->va_display,
-      this->va_subpic_formats, this->va_subpic_flags, &this->va_num_subpic_formats);
+      this->va_subpic_formats, this->va_subpic_flags, &fmt_count);
     if (!vaapi_check_status (this, vaStatus, "vaQuerySubpictureFormats()"))
       return 0;
+  }
+  if ((unsigned int)(fmt_count - 1) < 256) {
+    this->va_num_subpic_formats = fmt_count;
+    if (this->xine->verbosity >= XINE_VERBOSITY_DEBUG) {
+      char buf[256 * 22], *q = buf;
+      int i;
+      for (i = 0; i < fmt_count; i++) {
+        *q++ = ' ';
+        q += _x_tag32_me2str (q, this->va_subpic_formats[i].fourcc);
+      }
+      *q = 0;
+      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE " vaapi_open: subpicture formats: %s.\n", buf);
+    }
   } else {
     this->va_num_subpic_formats = 0;
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE " vaapi_open: bogus subpicture format count %d.\n", fmt_count);
   }
 
   if(vaapi_init_internal(this, SW_CONTEXT_INIT_FORMAT, SW_WIDTH, SW_HEIGHT) != VA_STATUS_SUCCESS)
