@@ -92,10 +92,15 @@ typedef struct {
 typedef enum {
   OGL2_cscs_NONE = 0,
   OGL2_cscs_yuv420,
+  OGL2_cscs_yuv420g,
   OGL2_cscs_yuv420j,
+  OGL2_cscs_yuv420jg,
   OGL2_cscs_yuv420j16,
+  OGL2_cscs_yuv420j16g,
   OGL2_cscs_nv12,
+  OGL2_cscs_nv12g,
   OGL2_cscs_yuv422,
+  OGL2_cscs_yuv422g,
   OGL2_cscs_LAST
 } opengl2_csc_shader_t;
 
@@ -104,7 +109,7 @@ typedef struct {
   /* The uniform locatiins if this shaders arguments.
    * They seem not to change after compilation, so lets
    * caache them here and avoid many server round trips. */
-  GLint args[7];
+  GLint args[8];
   GLuint shader;
   GLuint program;
   const char *name;
@@ -229,6 +234,11 @@ typedef struct opengl2_driver_s {
   int                contrast;
   int                brightness;
   int                hue;
+  struct {
+    /* 누를가마 ;-) */
+    int              value, changed;
+    float            gamma2, gamma1;
+  }                  gamma;
   struct {
     int              value, changed;
     float            mid, side, corn;
@@ -684,6 +694,51 @@ static const char yuv420_frag[] =
 "    gl_FragColor = rgb;\n"
 "}\n";
 
+static const opengl2_shader_arg_name_t yuv420g_args[] = {
+  "r_coefs", "g_coefs", "b_coefs", "texY", "texU", "texV", "gamma2", "gamma1", ""
+};
+static const char yuv420g_frag[] =
+"uniform sampler2D texY, texU, texV;\n"
+"uniform vec4 r_coefs, g_coefs, b_coefs, gamma2, gamma1;\n"
+"void main(void) {\n"
+"    vec4 rgb;\n"
+"    vec4 yuv;\n"
+"    vec2 coord = gl_TexCoord[0].xy;\n"
+"    yuv.r = texture2D (texY, coord).r;\n"
+"    yuv.g = texture2D (texU, coord).r;\n"
+"    yuv.b = texture2D (texV, coord).r;\n"
+"    yuv.a = 1.0;\n"
+"    rgb.r = dot (yuv, r_coefs);\n"
+"    rgb.g = dot (yuv, g_coefs);\n"
+"    rgb.b = dot (yuv, b_coefs);\n"
+"    rgb.a = 1.0;\n"
+"    rgb = rgb * rgb * gamma2 + rgb * gamma1;\n"
+"    gl_FragColor = rgb;\n"
+"}\n";
+
+static const opengl2_shader_arg_name_t yuv420jg_args[] = {
+  "r_coefs", "g_coefs", "b_coefs", "texY", "tex_U_V", "gamma2", "gamma1", ""
+};
+static const char yuv420jg_frag[] =
+"uniform sampler2D texY, tex_U_V;\n"
+"uniform vec4 r_coefs, g_coefs, b_coefs, gamma2, gamma1;\n"
+"void main(void) {\n"
+"    vec4 rgb;\n"
+"    vec4 yuv;\n"
+"    vec2 coord_y = gl_TexCoord[0].xy;\n"
+"    vec2 coord_u_v = coord_y * vec2 (1.0, 0.5);\n"
+"    yuv.r = texture2D (texY, coord_y).r;\n"
+"    yuv.g = texture2D (tex_U_V, coord_u_v).r;\n"
+"    yuv.b = texture2D (tex_U_V, coord_u_v + vec2 (0.0, 0.5)).r;\n"
+"    yuv.a = 1.0;\n"
+"    rgb.r = dot (yuv, r_coefs);\n"
+"    rgb.g = dot (yuv, g_coefs);\n"
+"    rgb.b = dot (yuv, b_coefs);\n"
+"    rgb.a = 1.0;\n"
+"    rgb = rgb * rgb * gamma2 + rgb * gamma1;\n"
+"    gl_FragColor = rgb;\n"
+"}\n";
+
 static const opengl2_shader_arg_name_t yuv420j_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "tex_U_V", ""};
 static const char yuv420j_frag[] =
 "uniform sampler2D texY, tex_U_V;\n"
@@ -725,10 +780,34 @@ static const char yuv420j16_frag[] =
 "    gl_FragColor = rgb;\n"
 "}\n";
 
+static const opengl2_shader_arg_name_t yuv420j16g_args[] = {
+  "r_coefs", "g_coefs", "b_coefs", "texY", "tex_U_V", "join16", "gamma2", "gamma1", ""
+};
+static const char yuv420j16g_frag[] =
+"uniform sampler2D texY, tex_U_V;\n"
+"uniform vec4 r_coefs, g_coefs, b_coefs, gamma2, gamma1;\n"
+"uniform vec2 join16;\n"
+"void main(void) {\n"
+"    vec4 rgb;\n"
+"    vec4 yuv;\n"
+"    vec2 coord_y = gl_TexCoord[0].xy;\n"
+"    vec2 coord_u_v = coord_y * vec2 (1.0, 0.5);\n"
+"    yuv.r = dot (texture2D (texY, coord_y).r$, join16);\n"
+"    yuv.g = dot (texture2D (tex_U_V, coord_u_v).r$, join16);\n"
+"    yuv.b = dot (texture2D (tex_U_V, coord_u_v + vec2 (0.0, 0.5)).r$, join16);\n"
+"    yuv.a = 1.0;\n"
+"    rgb.r = dot (yuv, r_coefs);\n"
+"    rgb.g = dot (yuv, g_coefs);\n"
+"    rgb.b = dot (yuv, b_coefs);\n"
+"    rgb.a = 1.0;\n"
+"    rgb = rgb * rgb * gamma2 + rgb * gamma1;\n"
+"    gl_FragColor = rgb;\n"
+"}\n";
+
 static const opengl2_shader_arg_name_t nv12_args[] = {"r_coefs", "g_coefs", "b_coefs", "texY", "texUV", ""};
 static const char nv12_frag[] =
 "uniform sampler2D texY, texUV;\n"
-"uniform vec4 r_coefs, g_coefs, b_coefs;\n" 
+"uniform vec4 r_coefs, g_coefs, b_coefs;\n"
 "void main (void) {\n"
 "    vec4 rgb;\n"
 "    vec4 yuv;\n"
@@ -741,6 +820,27 @@ static const char nv12_frag[] =
 "    rgb.g = dot( yuv, g_coefs );\n"
 "    rgb.b = dot( yuv, b_coefs );\n"
 "    rgb.a = 1.0;\n"
+"    gl_FragColor = rgb;\n"
+"}\n";
+
+static const opengl2_shader_arg_name_t nv12g_args[] = {
+  "r_coefs", "g_coefs", "b_coefs", "texY", "texUV", "gamma2", "gamma1", ""};
+static const char nv12g_frag[] =
+"uniform sampler2D texY, texUV;\n"
+"uniform vec4 r_coefs, g_coefs, b_coefs, gamma2, gamma1;\n"
+"void main (void) {\n"
+"    vec4 rgb;\n"
+"    vec4 yuv;\n"
+"    vec2 coord = gl_TexCoord[0].xy;\n"
+"    yuv.r = texture2D (texY, coord).r;\n"
+"    yuv.g = texture2D (texUV, coord).r;\n"
+"    yuv.b = texture2D (texUV, coord).$;\n"
+"    yuv.a = 1.0;\n"
+"    rgb.r = dot( yuv, r_coefs );\n"
+"    rgb.g = dot( yuv, g_coefs );\n"
+"    rgb.b = dot( yuv, b_coefs );\n"
+"    rgb.a = 1.0;\n"
+"    rgb = rgb * rgb * gamma2 + rgb * gamma1;\n"
 "    gl_FragColor = rgb;\n"
 "}\n";
 
@@ -764,6 +864,32 @@ static const char yuv422_frag[] =
 "    rgba.g = dot (yuv, g_coefs);\n"
 "    rgba.b = dot (yuv, b_coefs);\n"
 "    rgba.a = 1.0;\n"
+"    gl_FragColor = rgba;\n"
+"}\n";
+
+static const opengl2_shader_arg_name_t yuv422g_args[] = {
+  "r_coefs", "g_coefs", "b_coefs", "texYUV", "yuy2v", "gamma2", "gamma1", ""
+};
+static const char yuv422g_frag[] =
+"uniform sampler2D texYUV;\n"
+"uniform vec4 r_coefs, g_coefs, b_coefs, gamma2, gamma1;\n"
+"uniform vec2 yuy2v;\n"
+"void main(void) {\n"
+"    vec4 rgba;\n"
+"    vec4 yuv;\n"
+"    vec4 coord = gl_TexCoord[0].xyxx;\n"
+"    float group_x = floor (coord.x * yuy2v.x);\n"
+"    coord.z = (group_x + 0.25) * yuy2v.y;\n"
+"    coord.w = (group_x + 0.75) * yuy2v.y;\n"
+"    yuv.r = texture2D (texYUV, coord.xy).r;\n"
+"    yuv.g = texture2D (texYUV, coord.zy).$;\n"
+"    yuv.b = texture2D (texYUV, coord.wy).$;\n"
+"    yuv.a = 1.0;\n"
+"    rgba.r = dot (yuv, r_coefs);\n"
+"    rgba.g = dot (yuv, g_coefs);\n"
+"    rgba.b = dot (yuv, b_coefs);\n"
+"    rgba.a = 1.0;\n"
+"    rgba = rgba * rgba * gamma2 + rgba * gamma1;\n"
 "    gl_FragColor = rgba;\n"
 "}\n";
 
@@ -1141,7 +1267,7 @@ static int opengl2_redraw_needed( vo_driver_t *this_gen )
     _x_vo_scale_compute_output_size( &this->sc );
     return 1;
   }
-  return this->update_csc | this->sharp.changed | this->transform.changed | this->bicubic.mode_changed;
+  return this->update_csc | this->gamma.changed | this->sharp.changed | this->transform.changed | this->bicubic.mode_changed;
 }
 
 
@@ -1190,7 +1316,17 @@ static void opengl2_draw_scaled_overlays (opengl2_driver_t *that, opengl2_frame_
   _opengl2_w2_t framesize;
   opengl2_overlay_t *o = NULL;
   int i, us;
-
+#if 0
+  /* skip high qual hack when there is too much zoom, to keep subs/osd readable. */
+  i  = (int)(that->sc.zoom_factor_x * 160.0) - (int)(0.95 * 160.0);
+  us = (int)(that->sc.zoom_factor_y * 160.0) - (int)(0.95 * 160.0);
+  if ((i | us) & ~15) {
+    for (i = 0; i < that->ovl.num; i++)
+      that->ovl.unscaled_list[i] = i;
+    that->ovl.unscaled_list[i] = 255;
+    return;
+  }
+#endif
   /* skip padding. */
   framesize.w[0] = frame->width - frame->vo_frame.crop_right;
   framesize.w[1] = frame->height - frame->vo_frame.crop_bottom;
@@ -1728,14 +1864,35 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
       /* fall through */
     case OGL2_FT_HW_YV12:
       if (uvh) {
-        opengl2_use_csc (that, OGL2_cscs_yuv420j);
-        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[3], 0);
-        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[4], 1);
+        if (that->gamma.value && that->csc_shaders[OGL2_cscs_yuv420jg].compiled) {
+          opengl2_use_csc (that, OGL2_cscs_yuv420jg);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420jg].args[3], 0);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420jg].args[4], 1);
+          glUniform4f (that->csc_shaders[OGL2_cscs_yuv420jg].args[5],
+            that->gamma.gamma2, that->gamma.gamma2, that->gamma.gamma2, 0.0);
+          glUniform4f (that->csc_shaders[OGL2_cscs_yuv420jg].args[6],
+            that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
+        } else {
+          opengl2_use_csc (that, OGL2_cscs_yuv420j);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[3], 0);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[4], 1);
+        }
       } else {
-        opengl2_use_csc (that, OGL2_cscs_yuv420);
-        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[3], 0);
-        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[4], 1);
-        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[5], 2);
+        if (that->gamma.value && that->csc_shaders[OGL2_cscs_yuv420g].compiled) {
+          opengl2_use_csc (that, OGL2_cscs_yuv420g);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420g].args[3], 0);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420g].args[4], 1);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420g].args[5], 2);
+          glUniform4f (that->csc_shaders[OGL2_cscs_yuv420g].args[6],
+            that->gamma.gamma2, that->gamma.gamma2, that->gamma.gamma2, 0.0);
+          glUniform4f (that->csc_shaders[OGL2_cscs_yuv420g].args[7],
+            that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
+        } else {
+          opengl2_use_csc (that, OGL2_cscs_yuv420);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[3], 0);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[4], 1);
+          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[5], 2);
+        }
       }
       break;
 
@@ -1749,10 +1906,21 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
         frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, _opengl2_next_videoPBO (that));
       /* fall through */
     case OGL2_FT_HW_YV12_DEEP:
-      opengl2_use_csc (that, OGL2_cscs_yuv420j16);
-      glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[3], 0);
-      glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[4], 1);
-      glUniform2f (that->csc_shaders[OGL2_cscs_yuv420j16].args[5], that->join16[0], that->join16[1]);
+      if (that->gamma.value && that->csc_shaders[OGL2_cscs_yuv420j16g].compiled) {
+        opengl2_use_csc (that, OGL2_cscs_yuv420j16g);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16g].args[3], 0);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16g].args[4], 1);
+        glUniform2f (that->csc_shaders[OGL2_cscs_yuv420j16g].args[5], that->join16[0], that->join16[1]);
+        glUniform4f (that->csc_shaders[OGL2_cscs_yuv420j16g].args[6],
+          that->gamma.gamma2, that->gamma.gamma2, that->gamma.gamma2, 0.0);
+        glUniform4f (that->csc_shaders[OGL2_cscs_yuv420j16g].args[7],
+          that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
+      } else {
+        opengl2_use_csc (that, OGL2_cscs_yuv420j16);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[3], 0);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[4], 1);
+        glUniform2f (that->csc_shaders[OGL2_cscs_yuv420j16].args[5], that->join16[0], that->join16[1]);
+      }
       break;
 
     case OGL2_FT_NV12:
@@ -1764,9 +1932,19 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
         frame->vo_frame.base[1], frame->vo_frame.pitches[1], 2, (frame->height+1)/2, _opengl2_next_videoPBO (that));
       /* fall through */
     case OGL2_FT_HW_NV12:
-      opengl2_use_csc (that, OGL2_cscs_nv12);
-      glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[3], 0);
-      glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[4], 1);
+      if (that->gamma.value && that->csc_shaders[OGL2_cscs_nv12g].compiled) {
+        opengl2_use_csc (that, OGL2_cscs_nv12g);
+        glUniform1i (that->csc_shaders[OGL2_cscs_nv12g].args[3], 0);
+        glUniform1i (that->csc_shaders[OGL2_cscs_nv12g].args[4], 1);
+        glUniform4f (that->csc_shaders[OGL2_cscs_nv12g].args[5],
+          that->gamma.gamma2, that->gamma.gamma2, that->gamma.gamma2, 0.0);
+        glUniform4f (that->csc_shaders[OGL2_cscs_nv12g].args[6],
+          that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
+      } else {
+        opengl2_use_csc (that, OGL2_cscs_nv12);
+        glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[3], 0);
+        glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[4], 1);
+      }
       break;
 
     case OGL2_FT_YUY2:
@@ -1775,9 +1953,19 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
         frame->vo_frame.base[0], frame->vo_frame.pitches[0], 2, frame->height, _opengl2_next_videoPBO (that));
       /* fall through */
     case OGL2_FT_HW_YUY2:
-      opengl2_use_csc (that, OGL2_cscs_yuv422);
-      glUniform1i (that->csc_shaders[OGL2_cscs_yuv422].args[3], 0);
-      glUniform2f (that->csc_shaders[OGL2_cscs_yuv422].args[4], that->yuvtex.yuy2_mul, that->yuvtex.yuy2_div);
+      if (that->gamma.value && that->csc_shaders[OGL2_cscs_yuv422g].compiled) {
+        opengl2_use_csc (that, OGL2_cscs_yuv422g);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv422g].args[3], 0);
+        glUniform2f (that->csc_shaders[OGL2_cscs_yuv422g].args[4], that->yuvtex.yuy2_mul, that->yuvtex.yuy2_div);
+        glUniform4f (that->csc_shaders[OGL2_cscs_yuv422g].args[5],
+          that->gamma.gamma2, that->gamma.gamma2, that->gamma.gamma2, 0.0);
+        glUniform4f (that->csc_shaders[OGL2_cscs_yuv422g].args[6],
+          that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
+      } else {
+        opengl2_use_csc (that, OGL2_cscs_yuv422);
+        glUniform1i (that->csc_shaders[OGL2_cscs_yuv422].args[3], 0);
+        glUniform2f (that->csc_shaders[OGL2_cscs_yuv422].args[4], that->yuvtex.yuy2_mul, that->yuvtex.yuy2_div);
+      }
       break;
 
     default:
@@ -1802,6 +1990,8 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
   glEnd();
 
   glUseProgram( 0 );
+
+  that->gamma.changed = 0;
 
   // post-processing
   if (that->sharp.changed) {
@@ -1967,6 +2157,8 @@ static int opengl2_get_property( vo_driver_t *this_gen, int property )
       return this->contrast;
     case VO_PROP_BRIGHTNESS:
       return this->brightness;
+    case VO_PROP_GAMMA:
+      return this->gamma.value;
     case VO_PROP_SHARPNESS:
       return this->sharp.value;
     case VO_PROP_ZOOM_X:
@@ -2023,6 +2215,12 @@ static int opengl2_set_property( vo_driver_t *this_gen, int property, int value 
     case VO_PROP_SATURATION: this->saturation = value; this->update_csc = 1; break;
     case VO_PROP_CONTRAST: this->contrast = value; this->update_csc = 1; break;
     case VO_PROP_BRIGHTNESS: this->brightness = value; this->update_csc = 1; break;
+    case VO_PROP_GAMMA:
+      this->gamma.value = value;
+      this->gamma.changed = 1;
+      this->gamma.gamma2 = -(float)value / (float)128;
+      this->gamma.gamma1 = 1.0 - this->gamma.gamma2;
+      break;
     case VO_PROP_SHARPNESS: this->sharp.value = value; this->sharp.changed = 1; break;
     case VO_PROP_TRANSFORM:
       value &= XINE_VO_TRANSFORM_FLIP_H | XINE_VO_TRANSFORM_FLIP_V;
@@ -2041,13 +2239,13 @@ static void opengl2_get_property_min_max( vo_driver_t *this_gen, int property, i
   (void)this_gen;
   switch ( property ) {
     case VO_PROP_HUE:
+    case VO_PROP_BRIGHTNESS:
+    case VO_PROP_GAMMA:
       *max = 127; *min = -128; break;
     case VO_PROP_SATURATION:
       *max = 255; *min = 0; break;
     case VO_PROP_CONTRAST:
       *max = 255; *min = 0; break;
-    case VO_PROP_BRIGHTNESS:
-      *max = 127; *min = -128; break;
     case VO_PROP_SHARPNESS:
       *max = 100; *min = -100; break;
     default:
@@ -2121,6 +2319,7 @@ static uint32_t opengl2_get_capabilities( vo_driver_t *this_gen )
          VO_CAP_SATURATION |
          VO_CAP_CONTRAST |
          VO_CAP_BRIGHTNESS |
+         VO_CAP_GAMMA |
          VO_CAP_SHARPNESS;
 }
 
@@ -2247,6 +2446,8 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
   this->last_csc_shader                = OGL2_cscs_NONE;
   this->hue                            = 0;
   this->brightness                     = 0;
+  this->gamma.changed                  = 0;
+  this->gamma.value                    = 0;
   this->sharp.changed                  = 0;
   this->sharp.value                    = 0;
   this->transform.flags                = 0;
@@ -2394,8 +2595,12 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
 
         if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420], yuv420_frag, "yuv420_frag", yuv420_args))
           break;
+        opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420g], yuv420g_frag, "yuv420g_frag", yuv420g_args);
+
         if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420j], yuv420j_frag, "yuv420j_frag", yuv420j_args))
           break;
+        opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420jg], yuv420jg_frag, "yuv420jg_frag", yuv420jg_args);
+
         memcpy (buf, yuv420j16_frag, sizeof (yuv420j16_frag));
         u = strchr (yuv420j16_frag, '$') - yuv420j16_frag;
         buf[u] = p2_swizzle;
@@ -2405,12 +2610,26 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
         buf[u] = p2_swizzle;
         if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420j16], buf, "yuv420j16_frag", yuv420j16_args))
           break;
+        memcpy (buf, yuv420j16g_frag, sizeof (yuv420j16g_frag));
+        u = strchr (yuv420j16g_frag, '$') - yuv420j16g_frag;
+        buf[u] = p2_swizzle;
+        u = strchr (yuv420j16g_frag + u + 1, '$') - yuv420j16g_frag;
+        buf[u] = p2_swizzle;
+        u = strchr (yuv420j16g_frag + u + 1, '$') - yuv420j16g_frag;
+        buf[u] = p2_swizzle;
+        opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv420j16g], buf, "yuv420j16g_frag", yuv420j16g_args);
+
         memcpy (buf, nv12_frag, sizeof (nv12_frag));
         /* gcc sees these "u" really are compile time constants :-)) */
         u = strchr (nv12_frag, '$') - nv12_frag;
         buf[u] = p2_swizzle;
         if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_nv12], buf, "nv12_frag", nv12_args))
           break;
+        memcpy (buf, nv12_frag, sizeof (nv12g_frag));
+        u = strchr (nv12g_frag, '$') - nv12g_frag;
+        buf[u] = p2_swizzle;
+        opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_nv12g], buf, "nv12g_frag", nv12g_args);
+
         memcpy (buf, yuv422_frag, sizeof (yuv422_frag));
         u = strchr (yuv422_frag, '$') - yuv422_frag;
         buf[u] = p2_swizzle;
@@ -2418,6 +2637,13 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
         buf[u] = p2_swizzle;
         if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv422], buf, "yuv422_frag", yuv422_args))
           break;
+        memcpy (buf, yuv422g_frag, sizeof (yuv422g_frag));
+        u = strchr (yuv422g_frag, '$') - yuv422g_frag;
+        buf[u] = p2_swizzle;
+        u = strchr (yuv422g_frag + u + 1, '$') - yuv422g_frag;
+        buf[u] = p2_swizzle;
+        opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv422g], buf, "yuv422g_frag", yuv422g_args);
+
         this->gl->release_current (this->gl);
 
         this->update_csc = 1;
@@ -2578,3 +2804,4 @@ const plugin_info_t xine_plugin_info[] EXPORTED = {
   { PLUGIN_VIDEO_OUT, 22, "opengl2", XINE_VERSION_CODE, &vo_info_opengl2_wl, opengl2_init_class_wl },
   { PLUGIN_NONE, 0, NULL, 0, NULL, NULL }
 };
+
