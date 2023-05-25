@@ -1991,8 +1991,11 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
 
   glUseProgram( 0 );
 
-  that->gamma.changed = 0;
-
+  if (that->gamma.changed) {
+    that->gamma.changed = 0;
+    xprintf (that->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": gamma %d\n", that->gamma.value);
+  }
+    
   // post-processing
   if (that->sharp.changed) {
     that->sharp.side = that->sharp.value / 100.0 * frame->width / 1920.0;
@@ -2446,9 +2449,7 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
   this->last_csc_shader                = OGL2_cscs_NONE;
   this->hue                            = 0;
   this->brightness                     = 0;
-  this->gamma.changed                  = 0;
   this->gamma.value                    = 0;
-  this->sharp.changed                  = 0;
   this->sharp.value                    = 0;
   this->transform.flags                = 0;
   this->transform.changed              = 0;
@@ -2486,6 +2487,7 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
     }
   }
 #endif
+
   this->bicubic.flags = ~0;
   this->ovl.blend = _opengl2_overlay_dummy_blend;
   this->ovl.end   = _opengl2_overlay_dummy_end;
@@ -2625,7 +2627,7 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
         buf[u] = p2_swizzle;
         if (!opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_nv12], buf, "nv12_frag", nv12_args))
           break;
-        memcpy (buf, nv12_frag, sizeof (nv12g_frag));
+        memcpy (buf, nv12g_frag, sizeof (nv12g_frag));
         u = strchr (nv12g_frag, '$') - nv12g_frag;
         buf[u] = p2_swizzle;
         opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_nv12g], buf, "nv12g_frag", nv12g_args);
@@ -2651,6 +2653,10 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
         this->saturation = 128;
         this->contrast = 128;
         cm_init (this);
+
+        /* force initial debug message */
+        this->gamma.changed = 1;
+        this->sharp.changed = 1;
 
         {
           opengl2_scale_t scale_max;
