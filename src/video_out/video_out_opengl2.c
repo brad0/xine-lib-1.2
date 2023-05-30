@@ -105,7 +105,8 @@ typedef enum {
 } opengl2_csc_shader_t;
 
 typedef struct {
-  int    compiled;
+  /* 0 or ~0 */
+  unsigned int compiled;
   /* The uniform locatiins if this shaders arguments.
    * They seem not to change after compilation, so lets
    * caache them here and avoid many server round trips. */
@@ -195,6 +196,9 @@ typedef struct opengl2_driver_s {
   int                texture_float;
   GLenum             fmt_1p; /* texture format for single Y/U/V plane */
   GLenum             fmt_2p; /* texture format for interleaved YUY2 or UV plane */
+
+  GLint              lsize;
+  GLchar            *log;
 
   opengl2_program_t  csc_shaders[OGL2_cscs_LAST];
   opengl2_csc_shader_t last_csc_shader;
@@ -893,13 +897,37 @@ static const char yuv422g_frag[] =
 "    gl_FragColor = rgba;\n"
 "}\n";
 
+static void opengl2_free_log_buf (opengl2_driver_t *this) {
+  free (this->log);
+  this->log = NULL;
+  this->lsize = 0;
+}
+
+static int opengl2_log_buf (opengl2_driver_t *this, GLint size) {
+  /* a log size of 1 usually means just 1 empty line, skip. */
+  if ((unsigned int)(size - 2) >= (1 << 20))
+    return 0;
+
+  if (size <= this->lsize)
+    return 1;
+
+  this->lsize = 0;
+  free (this->log);
+  size = (size + 1023) & ~1023;
+  this->log = malloc (size);
+  if (!this->log)
+    return 0;
+
+  this->lsize = size;
+  return 1;
+}
+
 static int opengl2_build_program (opengl2_driver_t *this,
   opengl2_program_t *prog, const char *source, const char *name, const opengl2_shader_arg_name_t *arg_names) {
   const char *s = source;
-  GLint length;
-  GLchar *log;
+  GLint length, result;
 
-  xprintf( this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": compiling shader %s\n", name );
+  xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": compiling shader %s.\n", name);
   prog->name = name;
   if ( !(prog->shader = glCreateShader( GL_FRAGMENT_SHADER )) )
     return 0;
@@ -909,53 +937,53 @@ static int opengl2_build_program (opengl2_driver_t *this,
   glShaderSource (prog->shader, 1, &s, NULL);
   glCompileShader (prog->shader);
 
-  glGetShaderiv( prog->shader, GL_INFO_LOG_LENGTH, &length );
-  log = (GLchar*)malloc( length );
-  if ( !log )
-    return 0;
-
-  glGetShaderInfoLog( prog->shader, length, &length, log );
-  if ( length ) {
-    xprintf( this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": Shader %s Compilation Log:\n", name );
-    if ( this->xine->verbosity >= XINE_VERBOSITY_DEBUG ) {
-      fwrite( log, 1, length, stdout );
-      fflush( stdout );
+  length = 0;
+  glGetShaderiv (prog->shader, GL_INFO_LOG_LENGTH, &length);
+  if (opengl2_log_buf (this, length)) {
+    length = 0;
+    glGetShaderInfoLog (prog->shader, length, &length, this->log);
+    if ((unsigned int)(length - 1) < (1 << 20)) {
+      xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": Shader %s Compilation Log:\n", name);
+      if (this->xine->verbosity >= XINE_VERBOSITY_DEBUG) {
+        fwrite (this->log, 1, length, stdout);
+        fflush (stdout);
+      }
     }
   }
-  free( log );
 
-  GLint result;
-  glGetShaderiv( prog->shader, GL_COMPILE_STATUS, &result );
+  result = GL_FALSE;
+  glGetShaderiv (prog->shader, GL_COMPILE_STATUS, &result);
   if (result != GL_TRUE) {
-    xprintf( this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": compiling shader %s failed\n", name );
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": compiling shader %s failed.\n", name);
     return 0;
   }
 
   glAttachShader( prog->program, prog->shader );
   glLinkProgram( prog->program );
-  glGetProgramiv( prog->program, GL_INFO_LOG_LENGTH, &length );
-  log = (GLchar*)malloc( length );
-  if ( !log )
-    return 0;
 
-  glGetProgramInfoLog( prog->program, length, &length, log );
-  if ( length ) {
-    xprintf( this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": Shader %s Linking Log:\n", name );
-    if ( this->xine->verbosity >= XINE_VERBOSITY_DEBUG ) {
-      fwrite( log, 1, length, stdout );
-      fwrite( "\n", 1, 1, stdout );
-      fflush( stdout );
+  length = 0;
+  glGetProgramiv (prog->program, GL_INFO_LOG_LENGTH, &length);
+  if (opengl2_log_buf (this, length)) {
+    length = 0;
+    glGetProgramInfoLog (prog->program, length, &length, this->log);
+    if ((unsigned int)(length - 1) < (1 << 20)) {
+      xprintf (this->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": Shader %s Linking Log:\n", name);
+      if (this->xine->verbosity >= XINE_VERBOSITY_DEBUG) {
+        fwrite (this->log, 1, length, stdout);
+        fwrite ("\n", 1, 1, stdout);
+        fflush (stdout);
+      }
     }
   }
-  free( log );
 
+  result = GL_FALSE;
   glGetProgramiv( prog->program, GL_LINK_STATUS, &result );
   if (result != GL_TRUE) {
-    xprintf( this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": linking shader %s failed\n", name );
+    xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": linking shader %s failed.\n", name);
     return 0;
   }
 
-  prog->compiled = 1;
+  prog->compiled = ~0u;
 
   {
     unsigned int u;
@@ -973,10 +1001,11 @@ static int opengl2_build_program (opengl2_driver_t *this,
   return 1;
 }
 
-static void opengl2_delete_program( opengl2_program_t *prog )
-{
-  glDeleteProgram( prog->program );
-  glDeleteShader( prog->shader );
+static void opengl2_delete_program (opengl2_program_t *prog) {
+  if (prog->compiled) {
+    glDeleteProgram (prog->program);
+    glDeleteShader (prog->shader);
+  }
 }
 
 static void _config_texture(GLenum target, GLuint texture, GLsizei width, GLsizei height,
@@ -1292,7 +1321,7 @@ static void opengl2_update_csc_matrix (opengl2_driver_t *that, opengl2_frame_t *
     that->input_bits = bits;
     that->update_csc = 0;
 
-    xprintf (that->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": b %d c %d s %d h %d [%dbit %s]\n",
+    xprintf (that->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": b %d c %d s %d h %d [%dbit %s].\n",
       that->brightness, that->contrast, that->saturation, that->hue, bits, cm_names[color_standard]);
   }
 }
@@ -1755,24 +1784,6 @@ static void _upload_texture (GLenum target, GLuint tex, GLenum format, GLenum ty
   }
 }
 
-static GLuint opengl2_use_csc (opengl2_driver_t *that, opengl2_csc_shader_t what) {
-  GLuint n;
-  if (what != that->last_csc_shader) {
-    that->last_csc_shader = what;
-    xprintf (that->xine, XINE_VERBOSITY_DEBUG,
-      LOG_MODULE ": using csc shader %s.\n", that->csc_shaders[what].name);
-  }
-  n = that->csc_shaders[what].program;
-  glUseProgram (n);
-  glUniform4f (that->csc_shaders[what].args[0],
-    that->csc_matrix[0], that->csc_matrix[1], that->csc_matrix[2], that->csc_matrix[3]);
-  glUniform4f (that->csc_shaders[what].args[1],
-    that->csc_matrix[4], that->csc_matrix[5], that->csc_matrix[6], that->csc_matrix[7]);
-  glUniform4f (that->csc_shaders[what].args[2],
-    that->csc_matrix[8], that->csc_matrix[9], that->csc_matrix[10], that->csc_matrix[11]);
-  return n;
-}
-
 typedef enum {
   OGL2_FT_UNKNOWN = 0,
   OGL2_FT_YV12,
@@ -1804,9 +1815,9 @@ static uint32_t opengl2_get_ft (uint32_t type) {
 
 static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
   int bits = (frame->vo_frame.format == XINE_IMGFMT_YV12_DEEP) ? VO_GET_FLAGS_DEPTH(frame->vo_frame.flags) : 8;
-  int bpp = (bits + 7) >> 3;
-  int uvh = 0;
+  int bpp = (bits + 7) >> 3, uvh = 0;
   uint32_t ft, state;
+  opengl2_csc_shader_t shader;
 
   if (!that->gl->make_current (that->gl))
     return 0;
@@ -1825,10 +1836,12 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
     unsigned int sw_format = frame->format;
     ft = OGL2_FT_UNKNOWN;
     if (that->hw && (frame->format == that->hw->frame_format)) {
-      unsigned int tex, num_texture;
+      unsigned int tex, num_texture = 0;
       ft = OGL2_FT_HW_UNKNOWN;
       that->glconv->get_textures (that->glconv, &frame->vo_frame, GL_TEXTURE_2D,
         &that->tex[OGL2_TEX_HW0], &num_texture, &sw_format);
+      /* XXX: does a hardware decoder use our joined YV12 hack? */
+      uvh = !(num_texture - 2);
       for (tex = 0; tex < num_texture; tex++) {
         glActiveTexture (GL_TEXTURE0 + tex);
         glBindTexture (GL_TEXTURE_2D, that->tex[OGL2_TEX_HW0 + tex]);
@@ -1837,25 +1850,25 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
     ft += opengl2_get_ft (sw_format);
   }
 
+  shader = that->last_csc_shader;
   /* make gcc avoid range check code. */
   switch (ft & OGL2_FT_MASK) {
     case OGL2_FT_YV12:
       uvh = (frame->height + 1) >> 1;
-      if ((frame->vo_frame.pitches[1] == frame->vo_frame.pitches[2])
-        && (frame->vo_frame.base[1] + frame->vo_frame.pitches[1] * uvh == frame->vo_frame.base[2])) {
-        glActiveTexture (GL_TEXTURE0);
-        _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
-          frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
-        glActiveTexture (GL_TEXTURE1);
+      glActiveTexture (GL_TEXTURE0);
+      _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
+        frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
+      glActiveTexture (GL_TEXTURE1);
+      /* should always be true. yuv420[g]_frag is still needed for YV12 hardware decoders. */
+      if (!(((uintptr_t)frame->vo_frame.pitches[1] ^ (uintptr_t)frame->vo_frame.pitches[2])
+        | ((uintptr_t)(frame->vo_frame.base[1] + frame->vo_frame.pitches[1] * uvh) ^ (uintptr_t)frame->vo_frame.base[2]))) {
         _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u_v], that->fmt_1p, GL_UNSIGNED_BYTE,
           frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, _opengl2_next_videoPBO (that));
+        /* help gcc jump target optimization. */
+        uvh = 1;
       } else {
-        glActiveTexture (GL_TEXTURE0);
-        _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_y], that->fmt_1p, GL_UNSIGNED_BYTE,
-          frame->vo_frame.base[0], frame->vo_frame.pitches[0], bpp, frame->height, _opengl2_next_videoPBO (that));
-        glActiveTexture (GL_TEXTURE1);
-          _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u], that->fmt_1p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh, _opengl2_next_videoPBO (that));
+        _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_u], that->fmt_1p, GL_UNSIGNED_BYTE,
+          frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh, _opengl2_next_videoPBO (that));
         glActiveTexture (GL_TEXTURE2);
         _upload_texture (GL_TEXTURE_2D, that->tex[OGL2_TEX_v], that->fmt_1p, GL_UNSIGNED_BYTE,
           frame->vo_frame.base[2], frame->vo_frame.pitches[2], bpp, uvh, _opengl2_next_videoPBO (that));
@@ -1864,23 +1877,20 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
       /* fall through */
     case OGL2_FT_HW_YV12:
       if (uvh) {
-        if (that->gamma.value && that->csc_shaders[OGL2_cscs_yuv420jg].compiled) {
-          opengl2_use_csc (that, OGL2_cscs_yuv420jg);
-          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420jg].args[3], 0);
+        if (that->gamma.value & that->csc_shaders[OGL2_cscs_yuv420jg].compiled) {
+          glUseProgram (that->csc_shaders[shader = OGL2_cscs_yuv420jg].program);
           glUniform1i (that->csc_shaders[OGL2_cscs_yuv420jg].args[4], 1);
           glUniform4f (that->csc_shaders[OGL2_cscs_yuv420jg].args[5],
             that->gamma.gamma2, that->gamma.gamma2, that->gamma.gamma2, 0.0);
           glUniform4f (that->csc_shaders[OGL2_cscs_yuv420jg].args[6],
             that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
         } else {
-          opengl2_use_csc (that, OGL2_cscs_yuv420j);
-          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[3], 0);
+          glUseProgram (that->csc_shaders[shader = OGL2_cscs_yuv420j].program);
           glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j].args[4], 1);
         }
       } else {
-        if (that->gamma.value && that->csc_shaders[OGL2_cscs_yuv420g].compiled) {
-          opengl2_use_csc (that, OGL2_cscs_yuv420g);
-          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420g].args[3], 0);
+        if (that->gamma.value & that->csc_shaders[OGL2_cscs_yuv420g].compiled) {
+          glUseProgram (that->csc_shaders[shader = OGL2_cscs_yuv420g].program);
           glUniform1i (that->csc_shaders[OGL2_cscs_yuv420g].args[4], 1);
           glUniform1i (that->csc_shaders[OGL2_cscs_yuv420g].args[5], 2);
           glUniform4f (that->csc_shaders[OGL2_cscs_yuv420g].args[6],
@@ -1888,8 +1898,7 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
           glUniform4f (that->csc_shaders[OGL2_cscs_yuv420g].args[7],
             that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
         } else {
-          opengl2_use_csc (that, OGL2_cscs_yuv420);
-          glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[3], 0);
+          glUseProgram (that->csc_shaders[shader = OGL2_cscs_yuv420].program);
           glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[4], 1);
           glUniform1i (that->csc_shaders[OGL2_cscs_yuv420].args[5], 2);
         }
@@ -1906,9 +1915,8 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
         frame->vo_frame.base[1], frame->vo_frame.pitches[1], bpp, uvh * 2, _opengl2_next_videoPBO (that));
       /* fall through */
     case OGL2_FT_HW_YV12_DEEP:
-      if (that->gamma.value && that->csc_shaders[OGL2_cscs_yuv420j16g].compiled) {
-        opengl2_use_csc (that, OGL2_cscs_yuv420j16g);
-        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16g].args[3], 0);
+      if (that->gamma.value & that->csc_shaders[OGL2_cscs_yuv420j16g].compiled) {
+        glUseProgram (that->csc_shaders[shader = OGL2_cscs_yuv420j16g].program);
         glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16g].args[4], 1);
         glUniform2f (that->csc_shaders[OGL2_cscs_yuv420j16g].args[5], that->join16[0], that->join16[1]);
         glUniform4f (that->csc_shaders[OGL2_cscs_yuv420j16g].args[6],
@@ -1916,8 +1924,7 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
         glUniform4f (that->csc_shaders[OGL2_cscs_yuv420j16g].args[7],
           that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
       } else {
-        opengl2_use_csc (that, OGL2_cscs_yuv420j16);
-        glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[3], 0);
+        glUseProgram (that->csc_shaders[shader = OGL2_cscs_yuv420j16].program);
         glUniform1i (that->csc_shaders[OGL2_cscs_yuv420j16].args[4], 1);
         glUniform2f (that->csc_shaders[OGL2_cscs_yuv420j16].args[5], that->join16[0], that->join16[1]);
       }
@@ -1929,20 +1936,18 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
         frame->vo_frame.base[0], frame->vo_frame.pitches[0], 1, frame->height, _opengl2_next_videoPBO (that));
       glActiveTexture (GL_TEXTURE1);
       _upload_texture(GL_TEXTURE_2D, that->tex[OGL2_TEX_uv], that->fmt_2p, GL_UNSIGNED_BYTE,
-        frame->vo_frame.base[1], frame->vo_frame.pitches[1], 2, (frame->height+1)/2, _opengl2_next_videoPBO (that));
+        frame->vo_frame.base[1], frame->vo_frame.pitches[1], 2, (frame->height + 1) >> 1, _opengl2_next_videoPBO (that));
       /* fall through */
     case OGL2_FT_HW_NV12:
-      if (that->gamma.value && that->csc_shaders[OGL2_cscs_nv12g].compiled) {
-        opengl2_use_csc (that, OGL2_cscs_nv12g);
-        glUniform1i (that->csc_shaders[OGL2_cscs_nv12g].args[3], 0);
+      if (that->gamma.value & that->csc_shaders[OGL2_cscs_nv12g].compiled) {
+        glUseProgram (that->csc_shaders[shader = OGL2_cscs_nv12g].program);
         glUniform1i (that->csc_shaders[OGL2_cscs_nv12g].args[4], 1);
         glUniform4f (that->csc_shaders[OGL2_cscs_nv12g].args[5],
           that->gamma.gamma2, that->gamma.gamma2, that->gamma.gamma2, 0.0);
         glUniform4f (that->csc_shaders[OGL2_cscs_nv12g].args[6],
           that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
       } else {
-        opengl2_use_csc (that, OGL2_cscs_nv12);
-        glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[3], 0);
+        glUseProgram (that->csc_shaders[shader = OGL2_cscs_nv12].program);
         glUniform1i (that->csc_shaders[OGL2_cscs_nv12].args[4], 1);
       }
       break;
@@ -1953,24 +1958,37 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
         frame->vo_frame.base[0], frame->vo_frame.pitches[0], 2, frame->height, _opengl2_next_videoPBO (that));
       /* fall through */
     case OGL2_FT_HW_YUY2:
-      if (that->gamma.value && that->csc_shaders[OGL2_cscs_yuv422g].compiled) {
-        opengl2_use_csc (that, OGL2_cscs_yuv422g);
-        glUniform1i (that->csc_shaders[OGL2_cscs_yuv422g].args[3], 0);
+      if (that->gamma.value & that->csc_shaders[OGL2_cscs_yuv422g].compiled) {
+        glUseProgram (that->csc_shaders[shader = OGL2_cscs_yuv422g].program);
         glUniform2f (that->csc_shaders[OGL2_cscs_yuv422g].args[4], that->yuvtex.yuy2_mul, that->yuvtex.yuy2_div);
         glUniform4f (that->csc_shaders[OGL2_cscs_yuv422g].args[5],
           that->gamma.gamma2, that->gamma.gamma2, that->gamma.gamma2, 0.0);
         glUniform4f (that->csc_shaders[OGL2_cscs_yuv422g].args[6],
           that->gamma.gamma1, that->gamma.gamma1, that->gamma.gamma1, 1.0);
       } else {
-        opengl2_use_csc (that, OGL2_cscs_yuv422);
-        glUniform1i (that->csc_shaders[OGL2_cscs_yuv422].args[3], 0);
+        glUseProgram (that->csc_shaders[shader = OGL2_cscs_yuv422].program);
         glUniform2f (that->csc_shaders[OGL2_cscs_yuv422].args[4], that->yuvtex.yuy2_mul, that->yuvtex.yuy2_div);
       }
       break;
 
     default:
       /* unknown format */
-      xprintf (that->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": unknown image format 0x%08x\n", frame->format);
+      xprintf (that->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": unknown image format 0x%08x.\n", frame->format);
+      return 0;
+  }
+  if (shader != that->last_csc_shader) {
+    that->last_csc_shader = shader;
+    xprintf (that->xine, XINE_VERBOSITY_DEBUG,
+      LOG_MODULE ": using csc shader %s.\n", that->csc_shaders[shader].name);
+  }
+
+  {
+    opengl2_program_t *p = that->csc_shaders + shader;
+
+    glUniform4f (p->args[0], that->csc_matrix[0], that->csc_matrix[1], that->csc_matrix[2], that->csc_matrix[3]);
+    glUniform4f (p->args[1], that->csc_matrix[4], that->csc_matrix[5], that->csc_matrix[6], that->csc_matrix[7]);
+    glUniform4f (p->args[2], that->csc_matrix[8], that->csc_matrix[9], that->csc_matrix[10], that->csc_matrix[11]);
+    glUniform1i (p->args[3], 0);
   }
 
   glViewport( 0, 0, frame->width, frame->height );
@@ -1993,7 +2011,7 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
 
   if (that->gamma.changed) {
     that->gamma.changed = 0;
-    xprintf (that->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": gamma %d\n", that->gamma.value);
+    xprintf (that->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": gamma %d.\n", that->gamma.value);
   }
     
   // post-processing
@@ -2006,7 +2024,7 @@ static int opengl2_draw (opengl2_driver_t *that, opengl2_frame_t *frame) {
     that->sharp.corn = that->sharp.side * 0.707;
     that->sharp.mid = 1.0 - 4.0 * (that->sharp.side + that->sharp.corn);
     that->sharp.changed = 0;
-    xprintf (that->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": sharpness %d\n", that->sharp.value);
+    xprintf (that->xine, XINE_VERBOSITY_DEBUG, LOG_MODULE ": sharpness %d.\n", that->sharp.value);
   }
   if (that->sharp.value)
     opengl2_sharpness (that, frame);
@@ -2373,6 +2391,8 @@ static void opengl2_dispose (vo_driver_t *this_gen) {
 
   opengl2_exit_unregister (this);
 
+  opengl2_free_log_buf (this);
+
   if (this->glconv)
     this->glconv->destroy(&this->glconv);
   if (this->hw)
@@ -2393,14 +2413,10 @@ static void opengl2_dispose (vo_driver_t *this_gen) {
     for (u = 1; u < OGL2_cscs_LAST; u++)
       opengl2_delete_program (&this->csc_shaders[u]);
   }
+  opengl2_delete_program (&this->sharp.program);
+  opengl2_delete_program (&this->bicubic.pass1_program);
+  opengl2_delete_program (&this->bicubic.pass2_program);
 
-  if (this->sharp.program.compiled)
-    opengl2_delete_program (&this->sharp.program);
-
-  if (this->bicubic.pass1_program.compiled)
-    opengl2_delete_program (&this->bicubic.pass1_program);
-  if (this->bicubic.pass2_program.compiled)
-    opengl2_delete_program (&this->bicubic.pass2_program);
   if (this->bicubic.fbo)
     glDeleteFramebuffers (1, &this->bicubic.fbo);
 
@@ -2446,6 +2462,8 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
   if (!this)
     return NULL;
 #ifndef HAVE_ZERO_SAFE_MEM
+  this->log                            = NULL;
+  this->lsize                          = 0;
   this->last_csc_shader                = OGL2_cscs_NONE;
   this->hue                            = 0;
   this->brightness                     = 0;
@@ -2548,7 +2566,7 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
     this->vo_driver.redraw_needed        = opengl2_redraw_needed;
 
     if (!this->gl->make_current (this->gl)) {
-      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": display unavailable for initialization\n");
+      xprintf (this->xine, XINE_VERBOSITY_LOG, LOG_MODULE ": display unavailable for initialization.\n");
     } else {
       {
         GLint v[1] = {0};
@@ -2647,6 +2665,8 @@ static vo_driver_t *opengl2_open_plugin (video_driver_class_t *class_gen, const 
         opengl2_build_program (this, &this->csc_shaders[OGL2_cscs_yuv422g], buf, "yuv422g_frag", yuv422g_args);
 
         this->gl->release_current (this->gl);
+
+        opengl2_free_log_buf (this);
 
         this->update_csc = 1;
         this->color_standard = 10;
