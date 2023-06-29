@@ -441,6 +441,34 @@ void xine_set_param (xine_stream_t *s, int param, int value) {
     xine->port_ticket->release (xine->port_ticket, 1);
     break;
 
+  case XINE_PARAM_AUDIO_LIN_AMP_LEVEL:
+    {
+      static const uint8_t tab_lin2log[201] = {
+          0, 20, 32, 39, 44, 48, 51, 54, 56, 58,
+         60, 62, 63, 65, 66, 67, 68, 69, 70, 71,
+         72, 73, 74, 75, 75, 76, 77, 77, 78, 79,
+         79, 80, 80, 81, 81, 82, 82, 83, 83, 84,
+         84, 85, 85, 85, 86, 86, 87, 87, 87, 88,
+         88, 88, 89, 89, 89, 90, 90, 90, 91, 91,
+         91, 91, 92, 92, 92, 93, 93, 93, 93, 94,
+         94, 94, 94, 95, 95, 95, 95, 95, 96, 96,
+         96, 96, 97, 97, 97, 97, 97, 98, 98, 98,
+         98, 98, 99, 99, 99, 99, 99, 99,100,100,
+        100,100,100,101,101,101,101,101,101,101,
+        102,102,102,102,102,102,103,103,103,103,
+        103,103,103,104,104,104,104,104,104,104,
+        105,105,105,105,105,105,105,105,106,106,
+        106,106,106,106,106,106,107,107,107,107,
+        107,107,107,107,107,108,108,108,108,108,
+        108,108,108,108,109,109,109,109,109,109,
+        109,109,109,109,110,110,110,110,110,110,
+        110,110,110,110,111,111,111,111,111,111,
+        111,111,111,111,111,112,112,112,112,112,
+        112
+      };
+      value = (value < 0) ? 0 : (value > 200) ? 112 : tab_lin2log[value];
+    }
+    /* fall through */
   case XINE_PARAM_AUDIO_AMP_LEVEL:
     xine->port_ticket->acquire (xine->port_ticket, 1);
     if (stream->s.audio_out) {
@@ -650,6 +678,32 @@ int xine_get_param (xine_stream_t *s, int param) {
     else
       ret = stream->s.audio_out->get_property (stream->s.audio_out, AO_PROP_AMP);
     xine->port_ticket->release (xine->port_ticket, 1);
+    break;
+
+  case XINE_PARAM_AUDIO_LIN_AMP_LEVEL:
+    xine->port_ticket->acquire (xine->port_ticket, 1);
+    if (!stream->s.audio_out)
+      ret = -1;
+    else
+      ret = stream->s.audio_out->get_property (stream->s.audio_out, AO_PROP_AMP);
+    xine->port_ticket->release (xine->port_ticket, 1);
+    {
+      static const uint8_t tab_log2lin[113] = {
+          0,  1,
+          1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
+          1,  1,  1,  1,  1,  1,  1,  1,  2,  2,
+          2,  2,  2,  2,  2,  2,  2,  3,  3,  3,
+          3,  3,  4,  4,  4,  4,  4,  5,  5,  5,
+          6,  6,  6,  7,  7,  7,  8,  8,  9,  9,
+         10, 11, 11, 12, 13, 13, 14, 15, 16, 17,
+         18, 19, 20, 21, 22, 24, 25, 26, 28, 30,
+         31, 33, 35, 37, 40, 42, 45, 47, 50, 53,
+         56, 59, 63, 67, 71, 75, 79, 84, 89, 94,
+        100,106,112,119,126,133,141,150,159,168,
+        178,189,200
+      };
+      ret = (ret < 8) ? 0 : (ret > 112) ? 200 : tab_log2lin[ret - 8];
+    }
     break;
 
   case XINE_PARAM_AUDIO_AMP_MUTE:
