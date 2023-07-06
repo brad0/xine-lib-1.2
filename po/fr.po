@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.1.9\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2023-02-11 05:52+0100\n"
+"POT-Creation-Date: 2023-07-06 13:04+0200\n"
 "PO-Revision-Date: 2014-03-11 23:17+0100\n"
 "Last-Translator: Xavier Bachelot <xavier@bachelot.org>\n"
 "Language-Team: french <fr@li.org>\n"
@@ -5192,6 +5192,18 @@ msgid ""
 msgstr ""
 
 #: src/video_out/video_out_vaapi.c
+msgid "VAAPI overlay mode"
+msgstr ""
+
+#: src/video_out/video_out_vaapi.c
+msgid ""
+"How to display onscreen messages and subtitles:\n"
+"0: Disable overlays for broken driver (eg Mesa radeonsi),\n"
+"1: Auto.\n"
+"2: Force BGRA.\n"
+msgstr ""
+
+#: src/video_out/video_out_vaapi.c
 #, fuzzy
 msgid "xine video output plugin using VAAPI"
 msgstr "plugin de sortie vidéo xine utilisant DirectFB."
@@ -6814,6 +6826,19 @@ msgid ""
 "When opening an audio only file \"foo_a.ext\", assume that \"foo_v.ext\" "
 "contains the missing video track for it, and vice versa.\n"
 "This mainly serves as a test for engine side streams."
+msgstr ""
+
+#: src/xine-engine/xine.c
+msgid "Use pre-1.2.13 libxine audio level settings"
+msgstr ""
+
+#: src/xine-engine/xine.c
+#, no-c-format
+msgid ""
+"On:  0..200 means 0..200% of audio amplification and equalizer amplitudes.\n"
+"     Some applications rely on this, and use their own level mapping.\n"
+"Off: 100 still means 100% or 0 dB. A step of 1 then means plus or minus\n"
+"     1 dB for amplification, and 0.5 dB for equalizer.\n"
 msgstr ""
 
 #: src/xine-engine/xine.c

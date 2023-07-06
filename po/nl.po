@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.2.13-20230125hg15249\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2023-02-20 19:40+0100\n"
+"POT-Creation-Date: 2023-07-06 13:04+0200\n"
 "PO-Revision-Date: 2023-02-19 19:27+0100\n"
 "Last-Translator: Ronald Stroethoff <stroet43@zonnet.nl>\n"
 "Language-Team: Dutch <kde-i18n-nl@kde.org>\n"
@@ -5618,6 +5618,19 @@ msgstr ""
 "Tip: Speel  \"test://rgb_levels.bmp\" af, terwijl u dit uit probeert.\n"
 
 #: src/video_out/video_out_vaapi.c
+#, fuzzy
+msgid "VAAPI overlay mode"
+msgstr "VAAPI beeld leverancier"
+
+#: src/video_out/video_out_vaapi.c
+msgid ""
+"How to display onscreen messages and subtitles:\n"
+"0: Disable overlays for broken driver (eg Mesa radeonsi),\n"
+"1: Auto.\n"
+"2: Force BGRA.\n"
+msgstr ""
+
+#: src/video_out/video_out_vaapi.c
 msgid "xine video output plugin using VAAPI"
 msgstr "xine videoweergave via VAAPI"
 
@@ -7505,6 +7518,19 @@ msgstr ""
 "Bij het openen van een audiobestand \"foo_a.ext\", wordt geprobeerd het "
 "bijbehorende videobestand \"foo_v.ext\" te vinden of omgekeerd.\n"
 "Dit is voornamelijk een test voor \"side streams\"."
+
+#: src/xine-engine/xine.c
+msgid "Use pre-1.2.13 libxine audio level settings"
+msgstr ""
+
+#: src/xine-engine/xine.c
+#, no-c-format
+msgid ""
+"On:  0..200 means 0..200% of audio amplification and equalizer amplitudes.\n"
+"     Some applications rely on this, and use their own level mapping.\n"
+"Off: 100 still means 100% or 0 dB. A step of 1 then means plus or minus\n"
+"     1 dB for amplification, and 0.5 dB for equalizer.\n"
+msgstr ""
 
 #: src/xine-engine/xine.c
 msgid "messages"
