@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.2.2\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2023-02-11 05:52+0100\n"
+"POT-Creation-Date: 2023-07-06 13:04+0200\n"
 "PO-Revision-Date: 2023-01-16 17:45+0100\n"
 "Last-Translator: Torsten Jager <t.jager@gmx.de>\n"
 "Language-Team: German <kde-i18n-de@kde.org>\n"
@@ -3055,7 +3055,7 @@ msgstr "Pfadangabe zum Gerät der WinTV-Karte"
 #: src/input/input_rtp.c
 #, c-format
 msgid "xine_socket_cloexec(): %s.\n"
-msgstr ""
+msgstr "xine_socket_cloexec (): %s.\n"
 
 #: src/input/input_rtp.c
 msgid "IP address specified is multicast\n"
@@ -3064,17 +3064,17 @@ msgstr "IP-Adresse für Multicast\n"
 #: src/input/input_rtp.c
 #, c-format
 msgid "setsockopt(SO_RCVBUF): %s.\n"
-msgstr ""
+msgstr "setsockopt (SO_RCVBUF): %s.\n"
 
 #: src/input/input_rtp.c
 #, c-format
 msgid "setsockopt(SO_REUSEADDR): %s.\n"
-msgstr ""
+msgstr "setsockopt (SO_REUSEADDR): %s.\n"
 
 #: src/input/input_rtp.c
 #, c-format
 msgid "bind(): %s.\n"
-msgstr ""
+msgstr "bind (): %s.\n"
 
 #: src/input/input_rtp.c
 #, c-format
@@ -3099,7 +3099,7 @@ msgstr "Kann keine Verbindung zu '%s' herstellen.\n"
 #: src/input/input_rtp.c
 #, c-format
 msgid "recv(): %s.\n"
-msgstr ""
+msgstr "recv (): %s.\n"
 
 #: src/input/input_rtp.c
 msgid "RTP: stopping reading thread...\n"
@@ -5562,6 +5562,23 @@ msgstr ""
 "ausprobieren.\n"
 
 #: src/video_out/video_out_vaapi.c
+msgid "VAAPI overlay mode"
+msgstr "VAAPI Einblendungsmethode"
+
+#: src/video_out/video_out_vaapi.c
+msgid ""
+"How to display onscreen messages and subtitles:\n"
+"0: Disable overlays for broken driver (eg Mesa radeonsi),\n"
+"1: Auto.\n"
+"2: Force BGRA.\n"
+msgstr ""
+"Wie Bildeinblendungen und Untertitel dargestellt werden sollen:\n"
+"0: Einblendungen ganz abschalten, z.B. für fehlerhafte Mesa radeonsi "
+"Treiber.\n"
+"1: Automatisch wählen.\n"
+"2: Erzwinge BGRA Farben.\n"
+
+#: src/video_out/video_out_vaapi.c
 msgid "xine video output plugin using VAAPI"
 msgstr "xine Bildausgabe über VAAPI"
 
@@ -7385,6 +7402,26 @@ msgstr ""
 "Beim Öffnen einer Tondatei \"foo_a.ext\", versuche das dazu gehörige Bild in "
 "\"foo_v.ext\" zu finden und umgekehrt.\n"
 "Dies ist hauptsächlich ein Test für \"side streams\"."
+
+#: src/xine-engine/xine.c
+msgid "Use pre-1.2.13 libxine audio level settings"
+msgstr "Verwende Tonpegel wie bei libxine-Versionen vor 1.2.13"
+
+#: src/xine-engine/xine.c
+#, no-c-format
+msgid ""
+"On:  0..200 means 0..200% of audio amplification and equalizer amplitudes.\n"
+"     Some applications rely on this, and use their own level mapping.\n"
+"Off: 100 still means 100% or 0 dB. A step of 1 then means plus or minus\n"
+"     1 dB for amplification, and 0.5 dB for equalizer.\n"
+msgstr ""
+"Ein: 0..200 bedeutet 0..200% Amplitude für Tonverstärkungspegel und "
+"Equalizer.\n"
+"     Manche Anwendungen verlassen sich darauf, und verwenden ihre eigene "
+"Anpassung.\n"
+"Aus: 100 bedeutet immer noch 100% oder 0 dB. Ein Schritt von 1 bedeutet dann "
+"jedoch\n"
+"     plus oder minus 1 dB für Tonverstärkung, und 0.5 dB für Equalizer.\n"
 
 #: src/xine-engine/xine.c
 msgid "messages"
