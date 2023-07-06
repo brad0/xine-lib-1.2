@@ -2943,6 +2943,11 @@ static void join_av_cb (void *this_gen, xine_cfg_entry_t *entry) {
   this->join_av = entry->num_value;
 }
 
+static void audio_update_linear_levels (void *this_gen, xine_cfg_entry_t *entry) {
+  xine_private_t *this = (xine_private_t *)this_gen;
+  this->audio_lin_levels = entry->num_value;
+}
+
 void xine_init (xine_t *this_gen) {
   xine_private_t *this = (xine_private_t *)this_gen;
 
@@ -3072,6 +3077,20 @@ void xine_init (xine_t *this_gen) {
         "contains the missing video track for it, and vice versa.\n"
         "This mainly serves as a test for engine side streams."),
       20, join_av_cb, this);
+
+  /*
+   * legacy support
+   */
+  this->audio_lin_levels = this->x.config->register_bool (this->x.config,
+    "audio.processing.linear_levels", 0,
+    _("Use pre-1.2.13 libxine audio level settings"),
+    /* Tell msgfmt that these "%" are _not_ c formats. */
+    /* xgettext:no-c-format */
+    _("On:  0..200 means 0..200% of audio amplification and equalizer amplitudes.\n"
+      "     Some applications rely on this, and use their own level mapping.\n"
+      "Off: 100 still means 100% or 0 dB. A step of 1 then means plus or minus\n"
+      "     1 dB for amplification, and 0.5 dB for equalizer.\n"),
+    0, audio_update_linear_levels, this);
 
   /*
    * keep track of all opened streams

@@ -354,9 +354,6 @@ int  xine_get_param (xine_stream_t *stream, int param) XINE_PROTECTED;
 #define XINE_PARAM_EARLY_FINISHED_EVENT   31 /* send event when demux finish*/
 #define XINE_PARAM_GAPLESS_SWITCH         32 /* next stream only gapless swi*/
 #define XINE_PARAM_DELAY_FINISHED_EVENT   33 /* 1/10sec,0=>disable,-1=>forev*/
-#define XINE_PARAM_AUDIO_LIN_AMP_LEVEL    34 /* 0..200, linear scale * val / 100.
-this will map to closest XINE_PARAM_AUDIO_AMP_LEVEL value.
-intended for a few application versions that rely on pre-1.2.13 libxine behaviour. */
 
 /*
  * speed values for XINE_PARAM_SPEED parameter.

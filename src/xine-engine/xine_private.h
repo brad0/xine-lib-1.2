@@ -541,6 +541,9 @@ typedef struct {
     /* 0 ... 15 */
     uint8_t                  tab[256 * 2];
   }                          dvbsub;
+
+  /* legacy support */
+  int                        audio_lin_levels;
 } xine_private_t;
   
 typedef struct xine_stream_private_st {
