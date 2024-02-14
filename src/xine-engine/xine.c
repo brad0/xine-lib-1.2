@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2023 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -172,20 +172,35 @@ static void xine_current_extra_info_reset (xine_stream_private_t *stream, int se
 #define _INT64_NONZERO(_v) (unsigned int)((uint64_t)((_v) | (-(_v))) >> (8 * sizeof (_v) - 1))
 void xine_current_extra_info_set (xine_stream_private_t *stream, const extra_info_t *info) {
   if (!info->invalid) {
+    /* read sync data cache. */
     int index = xine_refs_get (&stream->current_extra_info_index);
-    const extra_info_t *a[2] = {&stream->current_extra_info[index & (XINE_NUM_CURR_EXTRA_INFOS - 1)], info};
     extra_info_t *b = &stream->current_extra_info[(index + 1) & (XINE_NUM_CURR_EXTRA_INFOS - 1)];
 
-    b->input_normpos = a[_INT_NONZERO (a[1]->input_normpos)]->input_normpos;
-    b->input_time    = a[_INT_NONZERO (a[1]->input_time)]->input_time;
-    b->frame_number  = a[_INT_NONZERO (a[1]->frame_number)]->frame_number;
-    b->seek_count    = a[_INT_NONZERO (a[1]->seek_count)]->seek_count;
-    b->total_time    = a[_INT_NONZERO (a[1]->total_time)]->total_time;
+    if (stream->open_seek_count > info->seek_count) {
+      /* ordinary seek / play, base on previous frame. */
+      const extra_info_t *a[2] = { &stream->current_extra_info[index & (XINE_NUM_CURR_EXTRA_INFOS - 1)], info };
 
-    b->vpts          = a[_INT64_NONZERO (a[1]->vpts)]->vpts;
+      b->input_normpos = a[_INT_NONZERO (a[1]->input_normpos)]->input_normpos;
+      b->input_time    = a[_INT_NONZERO (a[1]->input_time)]->input_time;
+      b->frame_number  = a[_INT_NONZERO (a[1]->frame_number)]->frame_number;
+      b->seek_count    = a[_INT_NONZERO (a[1]->seek_count)]->seek_count;
+      b->total_time    = a[_INT_NONZERO (a[1]->total_time)]->total_time;
 
+      b->vpts          = a[_INT64_NONZERO (a[1]->vpts)]->vpts;
+    } else {
+      /* first frame after open, base on zero. */
+      *b = *info;
+      stream->open_seek_count = ~0u >> 1;
+    }
+    /* write sync data cache. */
     xine_refs_add (&stream->current_extra_info_index, 1);
   }
+}
+
+static int xine_current_seek_count (xine_stream_private_t *stream) {
+  int index = xine_refs_get (&stream->current_extra_info_index);
+
+  return stream->current_extra_info[index & (XINE_NUM_CURR_EXTRA_INFOS - 1)].seek_count;
 }
 
 static void xine_current_extra_info_get (xine_stream_private_t *stream, extra_info_t *info) {
@@ -2118,17 +2133,23 @@ static int open_internal (xine_stream_private_t *stream, const char *mrl, input_
 
   /* ARGH: demux_image sends whole image as preview at open_internal () time... */
   if (stream->side_streams[0] == stream) {
+    int seek_count;
     pthread_mutex_lock (&stream->first_frame.lock);
-    stream->first_frame.seek_count++;
+    seek_count = ++stream->first_frame.seek_count;
     pthread_mutex_unlock (&stream->first_frame.lock);
+    /* read sync data cache. */
+    (void)xine_refs_get (&stream->current_extra_info_index);
+    stream->open_seek_count = seek_count;
+    /* write sync data cache. */
+    xine_refs_add (&stream->current_extra_info_index, 0);
     xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
-      "open_internal (%p): seek #%d.\n", (void *)stream, stream->first_frame.seek_count);
+      "open_internal (%p): seek #%d.\n", (void *)stream, seek_count);
   }
-  /* ...right inside this. */
-  stream->demux.plugin->send_headers (stream->demux.plugin);
   /* people may call xine_get_pos_length () right after xine_open () to get stream length. */
   if (stream->status != XINE_STATUS_PLAY)
     xine_current_extra_info_reset (stream, stream->side_streams[0]->first_frame.seek_count);
+  /* ...right inside this. */
+  stream->demux.plugin->send_headers (stream->demux.plugin);
 
   if (stream->demux.plugin->get_status (stream->demux.plugin) != DEMUX_OK) {
     if (stream->demux.plugin->get_status (stream->demux.plugin) == DEMUX_FINISHED) {
@@ -2265,19 +2286,6 @@ int xine_open (xine_stream_t *s, const char *mrl) {
   pthread_mutex_unlock (frontend_lock);
 
   return ret;
-}
-
-static void wait_first_frame (xine_stream_private_t *stream) {
-  if (stream->video_decoder_plugin || stream->audio_decoder_plugin) {
-    pthread_mutex_lock (&stream->first_frame.lock);
-    if (stream->first_frame.flag > 0) {
-      struct timespec ts = {0, 0};
-      xine_gettime (&ts);
-      ts.tv_sec += 10;
-      pthread_cond_timedwait(&stream->first_frame.reached, &stream->first_frame.lock, &ts);
-    }
-    pthread_mutex_unlock (&stream->first_frame.lock);
-  }
 }
 
 static int play_internal (xine_stream_private_t *stream, int start_pos, int start_time) {
@@ -2515,23 +2523,24 @@ static int play_internal (xine_stream_private_t *stream, int start_pos, int star
   stream->status = XINE_STATUS_PLAY;
   stream->finished_naturally = 0;
 
-
-  /* Wait until the first frame produced is displayed
-   * see video_out.c
-   */
-  wait_first_frame (stream);
-  {
-    extra_info_t info;
-
-    xine_current_extra_info_get (stream, &info);
-    if (info.seek_count != seek_count)
-      xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
-        "play_internal (%p): warning: seek count still %d != %d.\n",
-        (void *)stream, info.seek_count, seek_count);
+  /* Wait until the first frame produced is displayed. see video_out.c. */
+  if (stream->video_decoder_plugin || stream->audio_decoder_plugin) {
+    pthread_mutex_lock (&stream->first_frame.lock);
+    if (stream->first_frame.flag > 0) {
+      struct timespec ts = {0, 0};
+      xine_gettime (&ts);
+      ts.tv_sec += 10;
+      pthread_cond_timedwait (&stream->first_frame.reached, &stream->first_frame.lock, &ts);
+    }
+    pthread_mutex_unlock (&stream->first_frame.lock);
   }
 
   if (stream->s.xine->verbosity >= XINE_VERBOSITY_DEBUG) {
-    int diff;
+    int diff = xine_current_seek_count (stream);
+    if (diff != seek_count)
+      xprintf (stream->s.xine, XINE_VERBOSITY_DEBUG,
+        "play_internal (%p): warning: seek count still %d != %d.\n",
+        (void *)stream, diff, seek_count);
     xine_gettime (&ts2);
     diff = (int)(ts2.tv_nsec - ts1.tv_nsec) / 1000000;
     diff += (ts2.tv_sec - ts1.tv_sec) * 1000;

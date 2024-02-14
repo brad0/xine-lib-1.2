@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2023 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -676,6 +676,7 @@ typedef struct xine_stream_private_st {
 #define XINE_NUM_CURR_EXTRA_INFOS 2
   xine_refs_t                current_extra_info_index;
   extra_info_t               current_extra_info[XINE_NUM_CURR_EXTRA_INFOS];
+  int                        open_seek_count;
 
   int                        delay_finish_event; /* delay event in 1/10 sec units. 0=>no delay, -1=>forever */
 

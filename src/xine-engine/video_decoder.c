@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2023 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -120,6 +120,7 @@ static void *video_decoder_loop (void *stream_gen) {
   int              running = 1;
   int              seek_count;
   int              restart = 1;
+  int              start = 1;
   int              streamtype;
   int              prof_video_decode = -1;
   int              prof_spu_decode = -1;
@@ -248,7 +249,7 @@ static void *video_decoder_loop (void *stream_gen) {
         /* legacy: decoders need not pass extra info themselves.
          * pass them around here, and allow video_out.vo_set_img_ei () to fix reordering.
          * both will be called from this thread (directly below and inside video_port.draw ()). */
-        if (buf->pts && (buf->pts != last_pts)) {
+        if ((buf->pts || start) && (buf->pts != last_pts)) {
           last_pts = buf->pts;
           m->video_decoder_ei_index = (m->video_decoder_ei_index + 1) & (_XINE_EI_RING_SIZE - 1);
           /* this covers roughly 1.4 seconds at 5.7 ms resolution, which alone should be
@@ -256,6 +257,7 @@ static void *video_decoder_loop (void *stream_gen) {
           m->video_decoder_ei_fast[((uint32_t)last_pts >> 9) & 255] = m->video_decoder_ei_index;
           m->ei[2 + m->video_decoder_ei_index].pts = last_pts;
           m->ei[2 + m->video_decoder_ei_index].ei  = *stream->video_decoder_extra_info;
+          start = 0;
         }
         /* video_br_add. some decoders reset buf->pts, do this first. */
         if (buf->pts) {
@@ -426,6 +428,7 @@ static void *video_decoder_loop (void *stream_gen) {
             }
             buftype_unknown = 0;
             restart = 1;
+            start = 1;
             break;
 
           case BUFTYPE_SUB (BUF_CONTROL_SPU_CHANNEL):
@@ -732,4 +735,3 @@ void _x_video_decoder_shutdown (xine_stream_t *s) {
     stream->s.video_fifo = NULL;
   }
 }
-
