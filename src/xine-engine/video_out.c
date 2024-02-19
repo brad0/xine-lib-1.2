@@ -1932,6 +1932,8 @@ static vo_frame_t *duplicate_frame (vos_t *this, vo_frame_t *img, int locks) {
     dupl = vo_ready_get_dupl (this, img);
     if (!dupl)
       return NULL;
+    xprintf (&this->xine->x, XINE_VERBOSITY_DEBUG,
+      LOG_MODULE ": stealing ready frame with input time %d.\n", dupl->extra_info->input_time);
   }
 
   pthread_mutex_lock (&dupl->mutex);
@@ -1955,6 +1957,8 @@ static vo_frame_t *duplicate_frame (vos_t *this, vo_frame_t *img, int locks) {
 
   this->driver->update_frame_format (this->driver, dupl, dupl->width, dupl->height,
 				     dupl->ratio, dupl->format, dupl->flags);
+
+  *dupl->extra_info = *img->extra_info;
 
   pthread_mutex_unlock (&dupl->mutex);
 
@@ -2007,8 +2011,6 @@ static vo_frame_t *duplicate_frame (vos_t *this, vo_frame_t *img, int locks) {
   dupl->duration  = img->duration;
   dupl->is_first  = 0;
 
-  /* extra info is thrown away, because it is not up to date */
-  _x_extra_info_reset (dupl->extra_info);
   dupl->future_frame = NULL;
 
   /* delay frame processing for now, we might not even need it (eg. frame will be discarded) */
@@ -2262,7 +2264,7 @@ static vo_frame_t *next_frame (vos_t *this, int64_t *vpts) {
   return NULL;
 }
 
-static void overlay_and_display_frame (vos_t *this, vo_frame_t *img, int64_t vpts) {
+static void overlay_and_display_frame (vos_t *this, vo_frame_t *img, int64_t vpts, int post_time) {
 
   lprintf ("displaying image with vpts = %" PRId64 "\n", img->vpts);
 
@@ -2275,8 +2277,9 @@ static void overlay_and_display_frame (vos_t *this, vo_frame_t *img, int64_t vpt
   if (img->stream) {
     xine_stream_private_t *m = (xine_stream_private_t *)img->stream;
     m = m->side_streams[0];
-    /* Always post first frame time to make frontend relative seek work. */
-    xine_current_extra_info_set (m, img->extra_info);
+    /* Post frame time to make frontend relative seek work. */
+    if (post_time)
+      xine_current_extra_info_set (m, img->extra_info);
     /* First frame's native stream is the most common case.
      * Do it without streams lock.
      */
@@ -2366,45 +2369,45 @@ static void paused_loop( vos_t *this, int64_t vpts )
      * seems unable to pause that quickly. Instead, advance manually and nudge
      * that master clock. After this, audio out will get this message as well.
      */
-    {
-      vo_frame_t *f = NULL;
-
+    do {
       if (this->trigger_drawing.step) {
         pthread_mutex_lock (&this->trigger_drawing.mutex);
+        this->rp.speed = this->trigger_drawing.speed;
         if (this->trigger_drawing.step) {
-          if (this->rp.ready_first) {
+          vo_frame_t *f = this->rp.ready_first;
+          if (f) {
+            xine_stream_private_t *m;
             f = vo_ready_pop (this);
             f->future_frame = this->rp.ready_first;
+            /* post frame info early. */
+            m = (xine_stream_private_t *)f->stream;
+            if (m)
+              xine_current_extra_info_set (m->side_streams[0], f->extra_info);
             this->trigger_drawing.step = 0;
             pthread_cond_broadcast (&this->trigger_drawing.done_stepping);
+            pthread_mutex_unlock (&this->trigger_drawing.mutex);
+            vpts = f->vpts;
+            this->clock->adjust_clock (this->clock, vpts);
+            xprintf (&this->xine->x, XINE_VERBOSITY_DEBUG,
+              LOG_MODULE ": SINGLE_STEP: vpts %"PRId64".\n", vpts);
+            overlay_and_display_frame (this, f, vpts, 0);
+            vo_grab_current_frame (this, f, vpts);
+            break;
           }
         }
-        this->rp.speed = this->trigger_drawing.speed;
         pthread_mutex_unlock (&this->trigger_drawing.mutex);
-
-        if (f) {
-          vpts = f->vpts;
-          this->clock->adjust_clock (this->clock, vpts);
-          xprintf (&this->xine->x, XINE_VERBOSITY_DEBUG,
-            LOG_MODULE ": SINGLE_STEP: vpts %"PRId64".\n", vpts);
-          overlay_and_display_frame (this, f, vpts);
-          vo_grab_current_frame (this, f, vpts);
-        }
       }
-
       /* refresh output */
-      if (!f) {
-        check_redraw_needed (this, vpts);
-        if (this->redraw_needed) {
-          f = duplicate_frame (this, this->grab.last_frame, 1);
-          if (f) {
-            vo_reref (this, f);
-            f->vpts = vpts;
-            overlay_and_display_frame (this, f, vpts);
-          }
+      check_redraw_needed (this, vpts);
+      if (this->redraw_needed) {
+        vo_frame_t *f = duplicate_frame (this, this->grab.last_frame, 1);
+        if (f) {
+          vo_reref (this, f);
+          f->vpts = vpts;
+          overlay_and_display_frame (this, f, vpts, 0);
         }
       }
-    }
+    } while (0);
 
     /* wait for 1/25s or wakeup */
     this->rp.now.tv_nsec += this->rp.poll_time * 1000;
@@ -2518,7 +2521,7 @@ static void *video_out_loop (void *this_gen) {
       /* if we have found a frame, display it */
       if (img) {
         lprintf ("displaying frame (id=%d)\n", img->id);
-        overlay_and_display_frame (this, img, vpts);
+        overlay_and_display_frame (this, img, vpts, 1);
         vo_grab_current_frame (this, img, vpts);
       } else if (this->redraw_needed) {
         if (this->grab.last_frame && (this->redraw_needed == 1)) {
@@ -2528,7 +2531,7 @@ static void *video_out_loop (void *this_gen) {
           if (img) {
             vo_reref (this, img);
             img->vpts = vpts;
-            overlay_and_display_frame (this, img, vpts);
+            overlay_and_display_frame (this, img, vpts, 1);
           }
         } else {
           lprintf ("no frame, but no backup frame\n");
