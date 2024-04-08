@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2023 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -669,7 +669,8 @@ static void nbc_put_cb (fifo_buffer_t *fifo, buf_element_t *buf, void *data) {
     if (type == BUF_AUDIO_BASE) {
       /* The usual 48kHz stereo mp2 can fill audio out fifo with > 7 seconds!! */
       if (_x_lock_port_rewiring (this->stream->xine, 0)) {
-        fifo_info->out_pts = this->stream->audio_out->get_property (this->stream->audio_out, AO_PROP_PTS_IN_FIFO);
+        if (this->stream->audio_out)
+          fifo_info->out_pts = this->stream->audio_out->get_property (this->stream->audio_out, AO_PROP_PTS_IN_FIFO);
         _x_unlock_port_rewiring (this->stream->xine);
       }
     } else {
