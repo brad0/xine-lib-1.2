@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2013-2023 the xine project
+ * Copyright (C) 2013-2024 the xine project
  * Copyright (C) 2013-2020 Petri Hintukainen <phintuka@users.sourceforge.net>
  *
  * This file is part of xine, a free video player.
@@ -71,7 +71,6 @@ typedef struct {
 
   char            *mrl;         /* 'public' mrl without authentication credentials */
   AVFormatContext *fmt_ctx;
-
 } avformat_input_plugin_t;
 
 static off_t input_avformat_read (input_plugin_t *this_gen, void *buf_gen, off_t len) {
@@ -267,10 +266,11 @@ void *init_avformat_input_plugin (xine_t *xine, const void *data) {
  */
 
 typedef struct {
-  demux_plugin_t        demux_plugin;
+  demux_plugin_t   demux_plugin;
 
-  xine_stream_t        *stream;
-  int                   status;
+  xine_stream_t   *stream;
+  int              status;
+  int              num_video_frames;
 
   AVFormatContext *fmt_ctx;
   int              video_stream_idx; /* selected avformat video stream */
@@ -281,10 +281,9 @@ typedef struct {
   uint32_t        *xine_buf_type;    /* xine buffer types. index: avformat stream_index */
 
   /* detect discontinuity */
-  int64_t               last_pts;
-  int                   send_newpts;
-  int                   seek_flag;
-
+  int64_t          last_pts;
+  int              send_newpts;
+  int              seek_flag;
 } avformat_demux_plugin_t;
 
 /*
@@ -598,6 +597,9 @@ static int send_avpacket(avformat_demux_plugin_t *this)
       check_newpts(this, pts);
     }
 
+    if ((buffer_type & BUF_MAJOR_MASK) == BUF_VIDEO_BASE)
+      this->num_video_frames++;
+
     _x_demux_send_data (fifo, pkt->data, pkt->size, pts, buffer_type, 0/*decoder_flags*/,
                        input_normpos, input_time, total_time, 0/*frame_number*/);
   }
@@ -673,6 +675,9 @@ static int demux_avformat_send_chunk (demux_plugin_t *this_gen) {
   avformat_demux_plugin_t *this = (avformat_demux_plugin_t *) this_gen;
 
   if (send_avpacket (this) < 0) {
+    /* auto detect still image in video container (webm, avif). */
+    if (this->num_video_frames == 1)
+      xine_set_param (this->stream, XINE_PARAM_DELAY_FINISHED_EVENT, -1);
     this->status = DEMUX_FINISHED;
   } else {
     this->status = DEMUX_OK;
@@ -909,6 +914,7 @@ static demux_plugin_t *open_demux_avformat_plugin (demux_class_t *class_gen,
 
   this->status = DEMUX_FINISHED;
   this->fmt_ctx = fmt_ctx;
+  this->num_video_frames = 0;
 
   /* check if the stream can be played */
   if (!find_avformat_streams(this)) {

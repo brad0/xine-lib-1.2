@@ -431,15 +431,15 @@ void xine_set_param (xine_stream_t *s, int param, int value) {
 
   switch (param) {
   case XINE_PARAM_SPEED:
-    pthread_mutex_lock (&stream->frontend_lock);
+    pthread_mutex_lock (&stream->side_streams[0]->frontend_lock);
     _x_set_speed (&stream->s, value);
-    pthread_mutex_unlock (&stream->frontend_lock);
+    pthread_mutex_unlock (&stream->side_streams[0]->frontend_lock);
     break;
 
   case XINE_PARAM_FINE_SPEED:
-    pthread_mutex_lock (&stream->frontend_lock);
+    pthread_mutex_lock (&stream->side_streams[0]->frontend_lock);
     _x_set_fine_speed (&stream->s, value);
-    pthread_mutex_unlock (&stream->frontend_lock);
+    pthread_mutex_unlock (&stream->side_streams[0]->frontend_lock);
     break;
 
   case XINE_PARAM_AV_OFFSET:
@@ -451,11 +451,11 @@ void xine_set_param (xine_stream_t *s, int param, int value) {
     break;
 
   case XINE_PARAM_AUDIO_CHANNEL_LOGICAL:
-    pthread_mutex_lock (&stream->frontend_lock);
+    pthread_mutex_lock (&stream->side_streams[0]->frontend_lock);
     if (value < -2)
       value = -2;
     stream->audio_channel_user = value;
-    pthread_mutex_unlock (&stream->frontend_lock);
+    pthread_mutex_unlock (&stream->side_streams[0]->frontend_lock);
     break;
 
   case XINE_PARAM_SPU_CHANNEL:
@@ -463,11 +463,11 @@ void xine_set_param (xine_stream_t *s, int param, int value) {
     break;
 
   case XINE_PARAM_VIDEO_CHANNEL:
-    pthread_mutex_lock (&stream->frontend_lock);
+    pthread_mutex_lock (&stream->side_streams[0]->frontend_lock);
     if (value<0)
       value = 0;
     stream->video_channel = value;
-    pthread_mutex_unlock (&stream->frontend_lock);
+    pthread_mutex_unlock (&stream->side_streams[0]->frontend_lock);
     break;
 
   case XINE_PARAM_AUDIO_VOLUME:
@@ -615,7 +615,7 @@ void xine_set_param (xine_stream_t *s, int param, int value) {
     break;
 
   case XINE_PARAM_VO_SINGLE_STEP:
-    pthread_mutex_lock (&stream->frontend_lock);
+    pthread_mutex_lock (&stream->side_streams[0]->frontend_lock);
     if (_x_get_fine_speed (&stream->s) != XINE_SPEED_PAUSE) {
       _x_set_fine_speed (&stream->s, XINE_SPEED_PAUSE);
     } else {
@@ -629,7 +629,7 @@ void xine_set_param (xine_stream_t *s, int param, int value) {
         xine->port_ticket->release (xine->port_ticket, 1);
       }
     }
-    pthread_mutex_unlock (&stream->frontend_lock);
+    pthread_mutex_unlock (&stream->side_streams[0]->frontend_lock);
     break;
 
   case XINE_PARAM_IGNORE_VIDEO:
@@ -662,7 +662,9 @@ void xine_set_param (xine_stream_t *s, int param, int value) {
     break;
 
   case XINE_PARAM_DELAY_FINISHED_EVENT:
+    xine_rwlock_wrlock (&stream->side_streams[0]->info_lock);
     stream->delay_finish_event = value;
+    xine_rwlock_unlock (&stream->side_streams[0]->info_lock);
     break;
 
   case XINE_PARAM_GAPLESS_SWITCH:
@@ -866,7 +868,9 @@ int xine_get_param (xine_stream_t *s, int param) {
     break;
 
   case XINE_PARAM_DELAY_FINISHED_EVENT:
+    xine_rwlock_rdlock (&stream->side_streams[0]->info_lock);
     ret = stream->delay_finish_event;
+    xine_rwlock_unlock (&stream->side_streams[0]->info_lock);
     break;
 
   case XINE_PARAM_GAPLESS_SWITCH:
