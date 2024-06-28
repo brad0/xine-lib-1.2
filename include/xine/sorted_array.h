@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -58,7 +58,7 @@
 #include <xine/attributes.h>
 
 /* version */
-#define XINE_SARRAY 3
+#define XINE_SARRAY 4
 
 /* Array type */
 typedef struct xine_sarray_s xine_sarray_t;
@@ -78,6 +78,9 @@ void xine_sarray_delete(xine_sarray_t *sarray) XINE_PROTECTED;
  * Items will be sorted by ascending hash value first, then by comparator within the same hash value.
  * NOTE: hash_size is currently limited to 4096. */
 void xine_sarray_set_hash (xine_sarray_t *sarray, xine_sarray_hash_func_t hash_func, unsigned int hash_size) XINE_PROTECTED;
+/* XINE_SARRAY >= 4: statistics helper for adjusing the hash function.
+ * returns 0 (no hash set) ... 1000 (perfect). */
+unsigned int xine_sarray_hash_quality (xine_sarray_t *sarray) XINE_PROTECTED;
 
 /* Set mode */
 /* For both add() and binary_search(): if there are multiple matching indices,

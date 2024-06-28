@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -423,4 +423,38 @@ int xine_sarray_add (xine_sarray_t *sarray, void *value) {
     return sarray->add_here;
   }
   return 0;
+}
+
+unsigned int xine_sarray_hash_quality (xine_sarray_t *sarray) {
+  unsigned int mine, maxe, sum, u, v;
+  /* NOTE: rational math with denominator == hash_size. */
+  if (!sarray)
+    return 0;
+  if (!sarray->hash.table || !sarray->hash.size)
+    return 0;
+  if (sarray->hash.size == 1)
+    return 1000;
+  u = sarray->size % sarray->hash.size;
+  v = sarray->size / sarray->hash.size;
+  /* a perfect fill would be u * (v + 1) + (hash_size - u) * v.
+   * this makes a minimum error of: */
+  mine = u * ((v + 1) * sarray->hash.size - sarray->size)
+       + (sarray->hash.size - u) * (sarray->size - v * sarray->hash.size);
+  /* the worst result would be all entries jamming the same hash value: */
+  maxe = (sarray->hash.size - 1) * sarray->size * 2;
+  /* get the total error. */
+  sum = 0;
+  for (u = 0; u < sarray->hash.size; u++) {
+    unsigned int fill = (sarray->hash.table[u + 1] - sarray->hash.table[u]) * sarray->hash.size;
+    int diff = (int)sarray->size - (int)fill;
+    sum += (diff < 0) ? -diff : diff;
+  }
+  /* should not happen. */
+  if (sum <= mine) /** << also gets (sarray->size == 0). */
+    return 1000;
+  if ((sum >= maxe) || (mine > maxe))
+    return 0;
+  sum = maxe - sum;
+  maxe -= mine;
+  return (sum * 1000u + (maxe >> 1)) / maxe;
 }
