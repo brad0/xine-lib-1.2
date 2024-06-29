@@ -426,7 +426,7 @@ int xine_sarray_add (xine_sarray_t *sarray, void *value) {
 }
 
 unsigned int xine_sarray_hash_quality (xine_sarray_t *sarray) {
-  unsigned int mine, maxe, sum, u, v;
+  unsigned int mine, maxe, sum, u /*, v */;
   /* NOTE: rational math with denominator == hash_size. */
   if (!sarray)
     return 0;
@@ -435,12 +435,15 @@ unsigned int xine_sarray_hash_quality (xine_sarray_t *sarray) {
   if (sarray->hash.size == 1)
     return 1000;
   u = sarray->size % sarray->hash.size;
-  v = sarray->size / sarray->hash.size;
+  /* v = sarray->size / sarray->hash.size; */
   /* a perfect fill would be u * (v + 1) + (hash_size - u) * v.
-   * this makes a minimum error of: */
+   * this makes a minimum error of:
   mine = u * ((v + 1) * sarray->hash.size - sarray->size)
-       + (sarray->hash.size - u) * (sarray->size - v * sarray->hash.size);
-  /* the worst result would be all entries jamming the same hash value: */
+       + (sarray->hash.size - u) * (sarray->size - v * sarray->hash.size); */
+  mine = u * (sarray->hash.size - u) * 2;
+  /* the worst result would be all entries jamming the same hash value:
+  maxe = 1 * (sarray->size * sarray->hash.size - sarray->size)
+       + (sarray->hash.size - 1) * sarray->size; */
   maxe = (sarray->hash.size - 1) * sarray->size * 2;
   /* get the total error. */
   sum = 0;
@@ -449,10 +452,9 @@ unsigned int xine_sarray_hash_quality (xine_sarray_t *sarray) {
     int diff = (int)sarray->size - (int)fill;
     sum += (diff < 0) ? -diff : diff;
   }
-  /* should not happen. */
   if (sum <= mine) /** << also gets (sarray->size == 0). */
     return 1000;
-  if ((sum >= maxe) || (mine > maxe))
+  if (sum >= maxe) /** << also gets (mine >= maxe). */
     return 0;
   sum = maxe - sum;
   maxe -= mine;
