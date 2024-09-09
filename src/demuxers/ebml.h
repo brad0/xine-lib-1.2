@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2009 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -66,43 +66,27 @@ typedef struct ebml_parser_s {
 
 
 ebml_parser_t *new_ebml_parser (xine_t *xine, input_plugin_t *input) XINE_MALLOC;
-
 void dispose_ebml_parser (ebml_parser_t *ebml);
 
-/* check EBML header */
-int ebml_check_header(ebml_parser_t *read);
+int ebml_check_header (ebml_parser_t *read);
+int ebml_read_elem_head (ebml_parser_t *ebml, ebml_elem_t *elem);
 
+uint32_t ebml_get_next_level (ebml_parser_t *ebml, ebml_elem_t *elem);
 
-/* Element Header */
-int ebml_read_elem_head(ebml_parser_t *ebml, ebml_elem_t *elem);
+int ebml_skip (ebml_parser_t *ebml, ebml_elem_t *elem);
 
-uint32_t ebml_get_next_level(ebml_parser_t *ebml, ebml_elem_t *elem);
+int ebml_read_uint (ebml_parser_t *ebml, ebml_elem_t *elem, uint64_t *val);
+int ebml_read_float (ebml_parser_t *ebml, ebml_elem_t  *elem, double *val);
+char *ebml_alloc_read_ascii (ebml_parser_t *ebml, ebml_elem_t *elem);
+int ebml_read_binary (ebml_parser_t *ebml, ebml_elem_t *elem, void *binary);
+int ebml_read_master (ebml_parser_t *ebml, ebml_elem_t *elem);
 
-int ebml_skip(ebml_parser_t *ebml, ebml_elem_t *elem);
-
-/* EBML types */
-int ebml_read_uint(ebml_parser_t *ebml, ebml_elem_t *elem, uint64_t *val);
-
+/* vet unused */
 #if 0
-int ebml_read_sint(ebml_parser_t *ebml, ebml_elem_t *elem, int64_t *val);
+int ebml_read_sint (ebml_parser_t *ebml, ebml_elem_t *elem, int64_t *val);
+int ebml_read_ascii (ebml_parser_t *ebml, ebml_elem_t *elem, char *str);
+int ebml_read_utf8 (ebml_parser_t *ebml, ebml_elem_t *elem, char *str);
+int ebml_read_date (ebml_parser_t *ebml, ebml_elem_t *elem, int64_t *date);
 #endif
-
-int ebml_read_float(ebml_parser_t *ebml, ebml_elem_t  *elem, double *val);
-
-int ebml_read_ascii(ebml_parser_t *ebml, ebml_elem_t *elem, char *str);
-
-#if 0
-int ebml_read_utf8(ebml_parser_t *ebml, ebml_elem_t *elem, char *str);
-#endif
-
-char *ebml_alloc_read_ascii(ebml_parser_t *ebml, ebml_elem_t *elem);
-
-#if 0
-int ebml_read_date(ebml_parser_t *ebml, ebml_elem_t *elem, int64_t *date);
-#endif
-
-int ebml_read_master(ebml_parser_t *ebml, ebml_elem_t *elem);
-
-int ebml_read_binary(ebml_parser_t *ebml, ebml_elem_t *elem, void *binary);
 
 #endif /* EBML_H */
