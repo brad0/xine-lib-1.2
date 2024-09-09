@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2018 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -69,7 +69,7 @@ typedef struct {
   /* segment element */
   ebml_elem_t          segment;
   uint64_t             timecode_scale;
-  int                  duration;            /* in millis */
+  unsigned int         duration;            /* in millis */
   int                  preview_sent;
   int                  preview_mode;
   char                *title;
@@ -82,7 +82,7 @@ typedef struct {
   matroska_index_t    *indexes;
   int                  num_indexes;
   int                  first_cluster_found;
-  int                  skip_to_timecode;
+  unsigned int         skip_to_timecode;
   int                  skip_for_track;
 
   /* tracks */
@@ -110,6 +110,7 @@ typedef struct {
 
   int                  send_newpts;
   int                  buf_flag_seek;
+  uint32_t             video_time;
 
   /* seekhead parsing */
   int                  top_level_list_size;

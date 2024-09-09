@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2023 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -895,12 +895,8 @@ static void handle_realvideo (demux_plugin_t *this_gen, matroska_track_t *track,
 
   lprintf("chunks: %d, chunk_tab_size: %d\n", chunks, chunk_tab_size);
 
-  _x_demux_send_data(track->fifo,
-                     data + chunk_tab_size + 1,
-                     data_len - chunk_tab_size - 1,
-                     data_pts, track->buf_type, decoder_flags,
-                     input_normpos, input_time,
-                     this->duration, 0);
+  _x_demux_send_data (track->fifo, data + chunk_tab_size + 1, data_len - chunk_tab_size - 1,
+    data_pts, track->buf_type, decoder_flags, input_normpos, input_time, this->duration, 0);
 
   /* sends the fragment table */
   {
@@ -1070,7 +1066,7 @@ static int vp9_frametype (const uint8_t *h) {
 
 static void handle_vp9 (demux_plugin_t *this_gen, matroska_track_t *track, int decoder_flags,
   uint8_t *data, size_t data_len, int64_t data_pts, int data_duration, int input_normpos, int input_time) {
-  (void)this_gen;
+  demux_matroska_t *this = (demux_matroska_t *)this_gen;
   /* !@$%*#~ undocumented multiframe feature */
   do {
     uint8_t mfhead;
@@ -1093,6 +1089,7 @@ static void handle_vp9 (demux_plugin_t *this_gen, matroska_track_t *track, int d
       break;
     data_len -= mfsize;
     data_duration /= mfframes;
+    (void)data_duration;
     for (i = 0; i < mfframes; i++) {
       size_t flen = *l++;
       if (mfbytes > 1)
@@ -1130,7 +1127,7 @@ static void handle_vp9 (demux_plugin_t *this_gen, matroska_track_t *track, int d
           track->delayed_pts = data_pts;
         }
         _x_demux_send_data (track->fifo, data, flen, pts, track->buf_type,
-          decoder_flags, input_normpos, input_time, data_duration, 0);
+          decoder_flags, input_normpos, input_time, this->duration, 0);
         data += flen;
         data_len -= flen;
       }
@@ -1154,7 +1151,7 @@ static void handle_vp9 (demux_plugin_t *this_gen, matroska_track_t *track, int d
       track->delayed_pts = data_pts;
     }
     _x_demux_send_data (track->fifo, data, data_len, pts, track->buf_type,
-      decoder_flags, input_normpos, input_time, data_duration, 0);
+      decoder_flags, input_normpos, input_time, this->duration, 0);
   }
 }
 
@@ -1307,10 +1304,8 @@ static void handle_dvbsub (demux_plugin_t *this_gen, matroska_track_t *track,
   buf->type = track->buf_type;
   track->fifo->put(track->fifo, buf);
 
-  _x_demux_send_data(track->fifo, data, data_len,
-                     data_pts, track->buf_type, decoder_flags,
-                     input_normpos, input_time,
-                     0, 0);
+  _x_demux_send_data (track->fifo, data, data_len, data_pts, track->buf_type,
+    decoder_flags, input_normpos, input_time, this->duration, 0);
 
   free(new_data);
 }
@@ -1334,10 +1329,8 @@ static void handle_hdmv_pgs (demux_plugin_t *this_gen, matroska_track_t *track,
     data_len = new_data_len;
   }
 
-  _x_demux_send_data(track->fifo, data, data_len,
-		     data_pts, track->buf_type, decoder_flags,
-		     input_normpos, input_time,
-		     0, 0);
+  _x_demux_send_data (track->fifo, data, data_len, data_pts, track->buf_type,
+    decoder_flags, input_normpos, input_time, this->duration, 0);
 
   free(new_data);
 }
@@ -2265,8 +2258,10 @@ static int parse_block (demux_matroska_t *this, size_t block_size,
 
   /* After seeking we have to skip to the next key frame. */
   if (this->skip_to_timecode > 0) {
-    if ((this->skip_for_track != track->track_num) || !is_key ||
-        (pts < this->skip_to_timecode))
+    unsigned int ms = (pts + 45) / 90;
+    xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG + 1,
+        LOG_MODULE ": seek time %u, skip time %u for track %d.\n", ms, this->skip_to_timecode, this->skip_for_track);
+    if ((this->skip_for_track != track->track_num) || !is_key || (ms < this->skip_to_timecode))
       return 1;
     this->skip_to_timecode = 0;
   }
@@ -2445,10 +2440,8 @@ static int parse_block (demux_matroska_t *this, size_t block_size,
                                pts, 0,
                                normpos, pts / 90);
       } else {
-        _x_demux_send_data(track->fifo, data, frame[i],
-                           pts, track->buf_type, decoder_flags,
-                           normpos, pts / 90,
-                           this->duration, 0);
+        _x_demux_send_data(track->fifo, data, frame[i], pts, track->buf_type,
+          decoder_flags, normpos, pts / 90, this->duration, 0);
       }
       data += frame[i];
       pts = 0;
@@ -3108,8 +3101,7 @@ static void demux_matroska_send_headers (demux_plugin_t *this_gen) {
 
 /* support function that performs a binary seek on a track; returns the
  * best index entry or -1 if the seek was beyond the end of the file */
-static int binary_seek(matroska_index_t *index, off_t start_pos,
-                       int start_time) {
+static int binary_seek (matroska_index_t *index, off_t start_pos, int start_time) {
   int best_index;
   int left, middle, right;
   int found;
@@ -3155,8 +3147,14 @@ static int binary_seek(matroska_index_t *index, off_t start_pos,
         else
           left = middle;
       } while (left < right);
-
       best_index = left;
+/* dont flip to nearest entry, fine seek by block skipping later.
+      if (best_index < index->num_entries - 1) {
+        int64_t m = (index->timecode[best_index] + index->timecode[best_index + 1]) >> 1;
+        if (stime >= m)
+          best_index++;
+      }
+*/
     }
   }
 
@@ -3170,7 +3168,7 @@ static int demux_matroska_seek (demux_plugin_t *this_gen,
   demux_matroska_t *this = (demux_matroska_t *) this_gen;
   matroska_index_t *index;
   matroska_track_t *track;
-  int i, entry;
+  int i, entry, is_video;
 
   (void)playing;
 
@@ -3190,8 +3188,22 @@ static int demux_matroska_seek (demux_plugin_t *this_gen,
   if (!this->num_indexes)
     return this->status;
 
+  /* get duration from index if not set in info (fragment stream). */
+  if (!this->duration) {
+    for (i = 0; i < this->num_indexes; i++) {
+      uint64_t dur;
+      if (this->indexes[i].num_entries < 2)
+        continue;
+      dur = (uint64_t)this->indexes[i].pos[this->indexes[i].num_entries - 1]
+          * (uint32_t)this->indexes[i].num_entries / (uint32_t)(this->indexes[i].num_entries - 1);
+      if (dur > this->duration)
+        this->duration = dur;
+    }
+  }
+
   /* Find an index for a video track and use the first available index
      otherwise. */
+  is_video = 0;
   index = NULL;
   for (i = 0; i < this->num_indexes; i++) {
     if (this->indexes[i].num_entries == 0)
@@ -3199,6 +3211,7 @@ static int demux_matroska_seek (demux_plugin_t *this_gen,
     if ((find_track_by_id(this, this->indexes[i].track_num, &track)) &&
         (track->track_type == MATROSKA_TRACK_VIDEO)) {
       lprintf("video track found\n");
+      is_video = 1;
       index = &this->indexes[i];
       break;
     }
@@ -3217,7 +3230,7 @@ static int demux_matroska_seek (demux_plugin_t *this_gen,
   if (index == NULL)
     return this->status;
 
-  entry = binary_seek(index, start_pos, start_time);
+  entry = binary_seek (index, start_pos, start_time);
   if (entry == -1) {
     lprintf("seeking for track %d to %s %" PRIdMAX " - no entry found/EOS.\n",
             index->track_num, start_pos ? "pos" : "time",
@@ -3236,8 +3249,10 @@ static int demux_matroska_seek (demux_plugin_t *this_gen,
     /* we always seek to the ebml level 1 */
     this->ebml->level = 1;
 
-    this->skip_to_timecode = index->timecode[entry];
+    /* HACK: suport smooth xine engine side stream seek. */
+    this->skip_to_timecode = (is_video || start_pos) ? index->timecode[entry] : (unsigned int)start_time;
     this->skip_for_track = track->track_num;
+    this->video_time = is_video ? (uint32_t)this->skip_to_timecode : ~0u;
     _x_demux_flush_engine(this->stream);
   }
 
@@ -3299,6 +3314,8 @@ static uint32_t demux_matroska_get_capabilities (demux_plugin_t *this_gen) {
 
   if(this->num_editions > 0 && this->editions[0]->num_chapters > 0)
     caps |= DEMUX_CAP_CHAPTERS;
+  if (this->video_time != ~0u)
+    caps |= DEMUX_CAP_VIDEO_TIME;
 
   return caps;
 }
@@ -3356,6 +3373,13 @@ static int demux_matroska_get_optional_data (demux_plugin_t *this_gen,
       }
       return DEMUX_OPTIONAL_UNSUPPORTED;
 
+    case DEMUX_OPTIONAL_DATA_VIDEO_TIME:
+      if ((this->video_time != ~0u) && data) {
+        memcpy (data, &this->video_time, sizeof (this->video_time));
+        return DEMUX_OPTIONAL_SUCCESS;
+      }
+      return DEMUX_OPTIONAL_UNSUPPORTED;
+
     default:
       return DEMUX_OPTIONAL_UNSUPPORTED;
   }
@@ -3409,6 +3433,7 @@ static demux_plugin_t *open_plugin (demux_class_t *class_gen, xine_stream_t *str
   this->input      = input;
   this->status     = DEMUX_FINISHED;
   this->stream     = stream;
+  this->video_time = ~0u;
 
   if (!ebml) {
     ebml = new_ebml_parser(stream->xine, input);
@@ -3466,4 +3491,3 @@ void *demux_matroska_init_class (xine_t *xine, const void *data) {
 
   return (void *)&demux_matroska_class;
 }
-
