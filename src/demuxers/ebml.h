@@ -39,7 +39,7 @@
 
 typedef struct ebml_elem_s {
   uint32_t  id;
-  off_t     start;
+  int64_t   start;
   uint64_t  len;
 } ebml_elem_t;
 
@@ -51,7 +51,7 @@ typedef struct ebml_parser_s {
 
   /* EBML Parser Stack Management */
   ebml_elem_t            elem_stack[EBML_STACK_SIZE];
-  int                    level;
+  int                    level, next_level;
 
   /* EBML Header Infos */
   uint64_t               version;
@@ -70,8 +70,6 @@ void dispose_ebml_parser (ebml_parser_t *ebml);
 
 int ebml_check_header (ebml_parser_t *read);
 int ebml_read_elem_head (ebml_parser_t *ebml, ebml_elem_t *elem);
-
-uint32_t ebml_get_next_level (ebml_parser_t *ebml, ebml_elem_t *elem);
 
 int ebml_skip (ebml_parser_t *ebml, ebml_elem_t *elem);
 

@@ -170,7 +170,7 @@ static int parse_info(demux_matroska_t *this) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   if (this->timecode_scale == 0) {
     this->timecode_scale = 1000000;
@@ -232,7 +232,7 @@ static int parse_video_track (demux_matroska_t *this, matroska_video_track_t *vt
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -281,7 +281,7 @@ static int parse_audio_track (demux_matroska_t *this, matroska_audio_track_t *at
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -331,7 +331,7 @@ static int parse_content_compression (demux_matroska_t *this, matroska_track_t *
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -393,7 +393,7 @@ static int parse_content_encoding (demux_matroska_t *this, matroska_track_t *tra
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -423,7 +423,7 @@ static int parse_content_encodings (demux_matroska_t *this, matroska_track_t *tr
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -1619,7 +1619,7 @@ static int parse_track_entry(demux_matroska_t *this, matroska_track_t *track) {
           return 0;
         }
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   xprintf(this->stream->xine, XINE_VERBOSITY_LOG,
@@ -1931,7 +1931,7 @@ static int parse_tracks(demux_matroska_t *this) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -1969,7 +1969,7 @@ static int parse_cue_trackposition(demux_matroska_t *this, int *track_num,
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -2008,7 +2008,7 @@ static int parse_cue_point(demux_matroska_t *this) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   if ((timecode != -1) && (track_num != -1) && (pos != -1)) {
@@ -2068,7 +2068,7 @@ static int parse_cues(demux_matroska_t *this) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -2090,7 +2090,7 @@ static int parse_attachments(demux_matroska_t *this) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -2112,7 +2112,7 @@ static int parse_tags(demux_matroska_t *this) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
   return 1;
 }
@@ -2524,7 +2524,7 @@ static int parse_block_group(demux_matroska_t *this,
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   if (!has_block)
@@ -2640,7 +2640,7 @@ static int parse_cluster(demux_matroska_t *this) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   /* at this point, we MUST have a timecode (according to format spec).
@@ -2722,7 +2722,7 @@ static int parse_seek_entry(demux_matroska_t *this) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   /* do not parse clusters */
@@ -2799,7 +2799,7 @@ static int parse_seekhead(demux_matroska_t *this) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   return 1;
@@ -2900,7 +2900,7 @@ static int parse_top_level_head(demux_matroska_t *this, int *next_level) {
   }
 
   if (next_level)
-    *next_level = ebml_get_next_level(ebml, &elem);
+    *next_level = ebml->level = ebml->next_level;
 
   return ret_value;
 }
@@ -2979,7 +2979,7 @@ static int parse_top_level(demux_matroska_t *this, int *next_level) {
         return 0;
   }
   if (next_level)
-    *next_level = ebml_get_next_level(ebml, &elem);
+    *next_level = ebml->level = ebml->next_level;
 
   lprintf("parse_top_level() done\n");
   return 1;

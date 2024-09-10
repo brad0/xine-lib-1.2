@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2009-2017 the xine project
+ * Copyright (C) 2009-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -79,7 +79,7 @@ static int parse_chapter_display(demux_matroska_t *this, matroska_chapter_t *cha
           return 0;
     }
 
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   if (NULL != chap->title) {
@@ -198,7 +198,7 @@ static int parse_chapter_atom(demux_matroska_t *this, matroska_chapter_t *chap, 
           return 0;
     }
 
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   /* fallback information */
@@ -315,7 +315,7 @@ static int parse_edition_entry(demux_matroska_t *this, matroska_edition_t *ed) {
           return 0;
     }
 
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   xprintf( this->stream->xine, XINE_VERBOSITY_LOG,
@@ -403,7 +403,7 @@ int matroska_parse_chapters(demux_matroska_t *this) {
           return 0;
     }
 
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   return 1;

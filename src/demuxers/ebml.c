@@ -58,25 +58,6 @@ void dispose_ebml_parser(ebml_parser_t *ebml) {
 }
 
 
-uint32_t ebml_get_next_level(ebml_parser_t *ebml, ebml_elem_t *elem) {
-  ebml_elem_t *parent_elem;
-
-  if (ebml->level > 0) {
-    parent_elem = &ebml->elem_stack[ebml->level - 1];
-    while (/* avoid overflows with undefined len (=UINT64_MAX) */
-           /* (elem->start + elem->len) >= (parent_elem->start + parent_elem->len) */
-           (elem->start - parent_elem->start + elem->len) >= parent_elem->len) {
-      lprintf("parent: %" PRIdMAX ", %" PRIu64 "; elem: %" PRIdMAX  ", %" PRIu64 "\n",
-              (intmax_t)parent_elem->start, parent_elem->len, (intmax_t)elem->start, elem->len);
-      ebml->level--;
-      if (ebml->level == 0) break;
-      parent_elem = &ebml->elem_stack[ebml->level - 1];
-    }
-  }
-  lprintf("id: 0x%x, len: %" PRIu64 ", next_level: %d\n", elem->id, elem->len, ebml->level);
-  return ebml->level;
-}
-
 typedef union {
   uint8_t b[8];
   uint32_t u32[2];
@@ -127,65 +108,89 @@ static const uint64_t ebml_full[8] = {
   (~(uint64_t)0) >> 29, (~(uint64_t)0) >> 22, (~(uint64_t)0) >> 15, (~(uint64_t)0) >> 8
 };
 
-static int ebml_read_elem_id(ebml_parser_t *ebml, uint32_t *id) {
+int ebml_read_elem_head (ebml_parser_t *ebml, ebml_elem_t *elem) {
   ebml_value_t data;
+  int64_t eend;
   uint32_t size;
+  int r, loglevel;
 
-  if (ebml->input->read (ebml->input, data.b, 1) != 1) {
-    xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: read error\n");
+  elem->start = ebml->input->get_current_pos (ebml->input);
+
+  r = ebml->input->read (ebml->input, data.b, 2);
+  if (r != 2) {
+    if (r > 0)
+      elem->start += r;
+    xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: read error at position %" PRId64 "\n", elem->start);
     return 0;
   }
   size = ebml_sizes[data.b[0]];
-  if (size > 3) {
-    int64_t pos = ebml->input->get_current_pos (ebml->input);
-    xprintf (ebml->xine, XINE_VERBOSITY_LOG,
-      "ebml: invalid EBML ID size (0x%x) at position %" PRId64 "\n", data.b[0], pos);
-    return 0;
-  }
-
   /* read the rest of the id */
-  if (size && (ebml->input->read (ebml->input, data.b + 1, size) != size)) {
-    int64_t pos = ebml->input->get_current_pos (ebml->input);
-    xprintf (ebml->xine, XINE_VERBOSITY_LOG,
-      "ebml: read error at position %" PRId64 "\n", pos);
-    return 0;
+  if (size) {
+    if (size > 3) {
+      xprintf (ebml->xine, XINE_VERBOSITY_LOG,
+        "ebml: invalid EBML ID size (0x%x) at position %" PRId64 "\n", data.b[0], elem->start);
+      return 0;
+    }
+    r = ebml->input->read (ebml->input, data.b + 2, size);
+    if (r != (int)size) {
+      if (r > 0)
+        elem->start += r;
+      xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: read error at position %" PRId64 "\n", elem->start);
+      return 0;
+    }
   }
   /* NOTE: id includes the size bits. */
-  *id = ebml_be_32 (data.u32[0]) >> ebml_shift[size];
-  return 1;
-}
+  elem->id = ebml_be_32 (data.u32[0]) >> ebml_shift[size];
 
-static int ebml_read_elem_len(ebml_parser_t *ebml, uint64_t *len) {
-  ebml_value_t data;
-  unsigned int size;
-
-  if (ebml->input->read (ebml->input, data.b, 1) != 1) {
-    int64_t pos = ebml->input->get_current_pos (ebml->input);
-    xprintf (ebml->xine, XINE_VERBOSITY_LOG,
-      "ebml: read error at position %" PRId64 "\n", pos);
-    return 0;
-  }
+  elem->start += size + 1;
+  data.b[0] = data.b[size + 1];
   size = ebml_sizes[data.b[0]];
-  if (size > 7) {
-    int64_t pos = ebml->input->get_current_pos (ebml->input);
-    xprintf (ebml->xine, XINE_VERBOSITY_LOG,
-      "ebml: Invalid EBML length size (0x%x) at position %" PRId64 "\n", data.b[0], pos);
-    return 0;
-  }
-
   /* read the rest of the len */
-  if (size && (ebml->input->read (ebml->input, data.b + 1, size) != size)) {
-    int64_t pos = ebml->input->get_current_pos (ebml->input);
-    xprintf (ebml->xine, XINE_VERBOSITY_LOG,
-      "ebml: read error at position %" PRId64 "\n", pos);
-    return 0;
+  if (size) {
+    if (size > 7) {
+      xprintf (ebml->xine, XINE_VERBOSITY_LOG,
+        "ebml: Invalid EBML length size (0x%x) at position %" PRId64 "\n", data.b[0], elem->start);
+      return 0;
+    }
+    r = ebml->input->read (ebml->input, data.b + 1, size);
+    if (r != (int)size) {
+      if (r > 0)
+        elem->start += r;
+      xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: read error at position %" PRId64 "\n", elem->start);
+      return 0;
+    }
   }
+  elem->start += size + 1;
+  /* NOTE: len == ebml_full[n] is a legal way to indicate "to end of parent element". */
+  loglevel = XINE_VERBOSITY_LOG;
   if (size < 4) {
     uint32_t value = (ebml_be_32 (data.u32[0]) >> ebml_shift[size]) & ebml_full[size];
-    *len = (value == ebml_full[size]) ? (uint64_t)-1 : value;
+    elem->len = value;
+    if (value == ebml_full[size])
+      elem->len = ebml_full[7], loglevel = XINE_VERBOSITY_DEBUG;
   } else {
     uint64_t value = (ebml_be_64 (data.u64) >> ebml_shift[size - 4]) & ebml_full[size];
-    *len = (value == ebml_full[size]) ? (uint64_t)-1 : value;
+    elem->len = value;
+    if (value == ebml_full[size])
+      elem->len = ebml_full[7], loglevel = XINE_VERBOSITY_DEBUG;
+  }
+
+  /* overrun paranoia */
+  if (elem->start > (int64_t)ebml_full[7] - (int64_t)elem->len)
+    elem->len = (int64_t)ebml_full[7] - elem->start;
+  eend = elem->start + elem->len;
+  for (ebml->next_level = ebml->level; ebml->next_level > 0; ebml->next_level--) {
+    int64_t pend = ebml->elem_stack[ebml->next_level - 1].start + ebml->elem_stack[ebml->next_level - 1].len;
+
+    if (pend > eend)
+      break;
+    if (pend < eend) {
+      xprintf (ebml->xine, loglevel,
+        "ebml: level %d element at pos %" PRId64 " exceeds container by %" PRId64 " bytes, truncating.\n",
+        ebml->level, elem->start, eend - pend);
+      elem->len = pend - elem->start;
+      eend = pend;
+    }
   }
   return 1;
 }
@@ -211,15 +216,6 @@ int ebml_skip(ebml_parser_t *ebml, ebml_elem_t *elem) {
   xprintf (ebml->xine, XINE_VERBOSITY_LOG,
     "ebml: seek error (failed skipping %" PRIu64 " bytes)\n", elem->len);
   return 0;
-}
-
-
-int ebml_read_elem_head(ebml_parser_t *ebml, ebml_elem_t *elem) {
-  int ret_id  = ebml_read_elem_id (ebml, &elem->id);
-  int ret_len = ebml_read_elem_len (ebml, &elem->len);
-
-  elem->start = ebml->input->get_current_pos (ebml->input);
-  return ret_id & ret_len;
 }
 
 
@@ -464,7 +460,7 @@ int ebml_check_header(ebml_parser_t *ebml) {
         if (!ebml_skip(ebml, &elem))
           return 0;
     }
-    next_level = ebml_get_next_level(ebml, &elem);
+    next_level = ebml->level = ebml->next_level;
   }
 
   return 1;
