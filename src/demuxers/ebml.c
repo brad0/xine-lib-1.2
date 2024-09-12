@@ -120,7 +120,8 @@ int ebml_read_elem_head (ebml_parser_t *ebml, ebml_elem_t *elem) {
   if (r != 2) {
     if (r > 0)
       elem->start += r;
-    xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: read error at position %" PRId64 "\n", elem->start);
+    xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: %s at position %" PRId64 "\n",
+      r ? "read error" : "EOF", elem->start);
     return 0;
   }
   size = ebml_sizes[data.b[0]];
@@ -135,7 +136,8 @@ int ebml_read_elem_head (ebml_parser_t *ebml, ebml_elem_t *elem) {
     if (r != (int)size) {
       if (r > 0)
         elem->start += r;
-      xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: read error at position %" PRId64 "\n", elem->start);
+      xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: %s at position %" PRId64 "\n",
+        r ? "read error" : "EOF", elem->start);
       return 0;
     }
   }
@@ -156,7 +158,8 @@ int ebml_read_elem_head (ebml_parser_t *ebml, ebml_elem_t *elem) {
     if (r != (int)size) {
       if (r > 0)
         elem->start += r;
-      xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: read error at position %" PRId64 "\n", elem->start);
+      xprintf (ebml->xine, XINE_VERBOSITY_LOG, "ebml: %s at position %" PRId64 "\n",
+        r ? "read error" : "EOF", elem->start);
       return 0;
     }
   }
@@ -188,8 +191,15 @@ int ebml_read_elem_head (ebml_parser_t *ebml, ebml_elem_t *elem) {
       xprintf (ebml->xine, loglevel,
         "ebml: level %d element at pos %" PRId64 " exceeds container by %" PRId64 " bytes, truncating.\n",
         ebml->level, elem->start, eend - pend);
-      elem->len = pend - elem->start;
       eend = pend;
+      pend -= elem->start;
+      if (pend >= 0) {
+        elem->len = pend;
+      } else {
+        /* i dear. head too large. */
+        ebml->input->seek (ebml->input, pend, SEEK_CUR);
+        elem->len = 0;
+      }
     }
   }
   return 1;
@@ -465,3 +475,4 @@ int ebml_check_header(ebml_parser_t *ebml) {
 
   return 1;
 }
+
