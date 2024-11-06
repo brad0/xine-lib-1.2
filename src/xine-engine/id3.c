@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -121,111 +121,94 @@ int id3v1_parse_tag (input_plugin_t *input, xine_stream_t *stream) {
 }
 
 /* id3v2 "genre" parsing code. what a ugly format ! */
-static int id3v2_parse_genre(char* dest, const char *src, size_t len) {
-  int state = 0;
-  char *buf = dest;
-  unsigned int index = 0;
-
-  while (*src) {
-    lprintf("state=%d\n", state);
-    if ((buf - dest) >= (ptrdiff_t)len)
-      return 0;
-
-    switch (state) {
-      case 0:
-        /* initial state */
-        if (*src == '(') {
-          state = 1;
-          index = 0;
-          src++;
-        } else {
-          *buf = *src;
-          buf++; src++;
-        }
-        break;
-      case 1:
-        /* ( */
-        if (*src == '(') {
-          *buf = *src;
-          buf++; src++;
-          state = 0;
-        } else if (*src == 'R') {
-          src++;
-          state = 2;
-        } else if (*src == 'C') {
-          src++;
-          state = 3;
-        } else if ((*src >= '0') && (*src <= '9')) {
-          index = 10 * index + (*src - '0');
-          src++;
-        } else if (*src == ')') {
-          if (index < ID3_GENRE_COUNT) {
-            strncpy(buf, id3_genre[index], len - (buf - dest));
-            buf += strlen(id3_genre[index]);
+static int id3v2_parse_genre (char* dest, const char *src, size_t len) {
+  static const uint8_t tab_genre[256] = {
+    [0] =  1, ['('] = 2, [')'] = 3
+  };
+  int level = 0;
+  const uint8_t *p = (const uint8_t *)src, *ap = p;
+  unsigned int al = 0;
+  char *q = dest, *e = dest + len - 1;
+  /** XXX: beware of nice strings like "(15)Rap", and abbrev like "RX" (remix), "CR" (cover). */
+  while (q < e) {
+    uint8_t z = *p++, x = tab_genre[z];
+    if (x) { /* sep */
+      char *lastq = q;
+      if (!al)
+        al = p - 1 - ap;
+      /* add part */
+      if (al) {
+        char *t;
+        if ((q > dest) && (q + 2 <= e))
+          memcpy (q, ", ", 2), q += 2;
+        if ((int)al > e - q)
+          al = e - q;
+        t = q;
+        memcpy (q, ap, al);
+        q += al;
+        *q = 0;
+        ap = p;
+        al = 0;
+        if (t > dest) {
+          uint8_t sq = *lastq;
+          *lastq = 0;
+          if (!strstr (dest, t)) {
+            /* new addition, keep */
+            *lastq = sq;
           } else {
-            lprintf("invalid index: %d\n", index);
+            /* duplicate, remove again */
+            q = lastq;
           }
-          src++;
-          state = 0;
-        } else {
-          lprintf("parsing error\n");
-          return 0;
         }
+      }
+      if (x == 2) {
+        /* ( */
+        level++;
+      } else if (x == 3) {
+        /* ) */
+        if (level > 0)
+          level--;
+      } else {
+        /* end */
         break;
-      case 2:
-        /* (R */
-        if (*src == 'X') {
-          src++;
-          state = 4;
-        } else {
-          lprintf("parsing error\n");
-          return 0;
+      }
+    } else if (level == 1) {
+      if ((x = z ^ '0') < 10u) {
+        unsigned int i = x;
+        while (1) {
+          z = *p;
+          x = z ^ '0';
+          if (x >= 10u)
+            break;
+          i = 10u * i + x;
+          p++;
         }
-        break;
-      case 3:
-        /* (C */
-        if (*src == 'R') {
-          strncpy(dest, id3_genre[index], len - (buf - dest));
-          buf += strlen(id3_genre[index]);
-          src++;
-          state = 5;
-        } else {
-          lprintf("parsing error\n");
-          return 0;
+        if (i < ID3_GENRE_COUNT)
+          ap = id3_genre[i], al = strlen (ap);
+        else
+          lprintf ("invalid index: %u\n", i);
+      } else if (z == 'R') {
+        if (*p == 'X') {
+          ap = "Remix", al = 5;
+          p++;
         }
-        break;
-      case 4:
-        /* (RX */
-        if (*src == ')') {
-          strncpy(dest, "Remix", len - (buf - dest));
-          buf += strlen("Remix");
-          src++;
-          state = 0;
-        } else {
-          lprintf("parsing error\n");
-          return 0;
+      } else if (z == 'C') {
+        if (*p == 'R') {
+          ap = "Cover", al = 5;
+          p++;
         }
-        break;
-      case 5:
-        /* (CR */
-        if (*src == ')') {
-          strncpy(dest, "Cover", len - (buf - dest));
-          buf += strlen("Cover");
-          src++;
-          state = 0;
-        } else {
-          lprintf("parsing error\n");
-          return 0;
-        }
-        break;
+      } else { /* unknown */
+        ;
+      }
+      if (!ap)
+        ap = p;
+    } else { /* level != 1 */
+      ;
     }
   }
-  if ((buf - dest) >= (ptrdiff_t)len) {
-    return 0;
-  } else {
-    *buf = '\0';
-  }
-  return 1;
+  *q = 0;
+  /* printf ("id3v2_parse_genre: \"%s\" -> \"%s\".\n", src, dest); */
+  return q - dest;
 }
 
 static int id3v2_parse_header(input_plugin_t *input, uint32_t id3_signature,
