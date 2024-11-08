@@ -313,113 +313,91 @@ static int parse_frame_header(mpg_audio_frame_t *const frame, const uint8_t *con
  */
 static xing_header_t *XINE_MALLOC parse_xing_header(mpg_audio_frame_t *frame,
 						    uint8_t *buf, int bufsize) {
-  uint8_t *ptr = buf;
+  uint8_t *ptr = buf, *e = buf + bufsize - 4;
   xing_header_t *xing = NULL;
 
   /* offset of the Xing header */
-  if (frame->lsf_bit) {
-    if (frame->channel_mode != 3)
-      ptr += (32 + 4);
-    else
-      ptr += (17 + 4);
-  } else {
-    if (frame->channel_mode != 3)
-      ptr += (17 + 4);
-    else
-      ptr += (9 + 4);
-  }
+  ptr += (frame->lsf_bit) ? ((frame->channel_mode != 3) ? 36 : 21) : ((frame->channel_mode != 3) ? 21 : 13);
 
-  if (ptr >= (buf + bufsize - 4)) goto exit_error;
-  lprintf("checking %08X\n", *ptr);
+  if (ptr > e)
+    goto exit_error;
+  lprintf ("checking %08X\n", *ptr);
 
-  if (_X_BE_32(ptr) == XING_TAG) {
-    int has_frames_flag = 0;
-    int has_bytes_flag = 0;
-
-    xing = calloc(1, sizeof(xing_header_t));
+  if (_X_BE_32 (ptr) == XING_TAG) {
+    xing = calloc(1, sizeof (*xing));
     if (!xing)
       goto exit_error;
 
-    lprintf("found Xing header\n");
+    lprintf ("found Xing header\n");
     ptr += 4;
 
-    if (ptr >= (buf + bufsize - 4)) goto exit_error;
+    if (ptr > e)
+      goto exit_error;
     xing->flags = _X_BE_32(ptr); ptr += 4;
 
-    if (xing->flags & XING_FRAMES_FLAG) {
-      if (ptr >= (buf + bufsize - 4)) goto exit_error;
-      xing->stream_frames = _X_BE_32(ptr); ptr += 4;
-      lprintf("stream frames: %d\n", xing->stream_frames);
-      has_frames_flag = 1;
-    }
-    if (xing->flags & XING_BYTES_FLAG) {
-      if (ptr >= (buf + bufsize - 4)) goto exit_error;
-      xing->stream_size = _X_BE_32(ptr); ptr += 4;
-      lprintf("stream size: %d\n", xing->stream_size);
-      has_bytes_flag = 1;
-    }
-
     /* check if it's a useful Xing header */
-    if (!has_frames_flag || !has_bytes_flag) {
-      lprintf("Stupid Xing tag, cannot do anything with it !\n");
+    if (((xing->flags & (XING_FRAMES_FLAG | XING_BYTES_FLAG)) != (XING_FRAMES_FLAG | XING_BYTES_FLAG)) || (ptr + 4 > e)) {
+      lprintf ("Stupid Xing tag, cannot do anything with it !\n");
       goto exit_error;
     }
+    xing->stream_frames = _X_BE_32 (ptr); ptr += 4;
+    lprintf ("stream frames: %d\n", xing->stream_frames);
+    xing->stream_size = _X_BE_32(ptr); ptr += 4;
+    lprintf("stream size: %d\n", xing->stream_size);
 
     if (xing->flags & XING_TOC_FLAG) {
       int i;
 
       lprintf("toc found\n");
 
-      if (ptr >= (buf + bufsize - XING_TOC_LENGTH)) goto exit_error;
-      memcpy(xing->toc, ptr, XING_TOC_LENGTH);
+      if (ptr + XING_TOC_LENGTH - 4 > e)
+        goto exit_error;
+      memcpy (xing->toc, ptr, XING_TOC_LENGTH);
 #ifdef LOG
-      for (i = 0; i < XING_TOC_LENGTH; i++) {
+      for (i = 0; i < XING_TOC_LENGTH; i++)
         printf("%d ", xing->toc[i]);
-      }
       printf("\n");
 #endif
-      /* check the table validity
-       * - MUST start with 0
-       * - values MUST increase
-       */
+      /* check the table validity: MUST start with 0, and values MUST increase. */
       if (xing->toc[0] != 0) {
-        lprintf("invalid Xing toc\n");
+        lprintf ("invalid Xing toc\n");
         goto exit_error;
       }
       for (i = 1; i < XING_TOC_LENGTH; i++) {
         if (xing->toc[i] < xing->toc[i-1]) {
-          lprintf("invalid Xing toc\n");
+          lprintf ("invalid Xing toc\n");
           goto exit_error;
         }
       }
       ptr += XING_TOC_LENGTH;
     }
+
     xing->vbr_scale = -1;
     if (xing->flags & XING_VBR_SCALE_FLAG) {
-      if (ptr >= (buf + bufsize - 4)) goto exit_error;
+      if (ptr > e)
+        goto exit_error;
       xing->vbr_scale = _X_BE_32(ptr); ptr += 4;
-      lprintf("vbr_scale: %d\n", xing->vbr_scale);
+      lprintf ("vbr_scale: %d\n", xing->vbr_scale);
     }
 
-    /* LAME extension */
-    /* see http://gabriel.mp3-tech.org/mp3infotag.html */
-    ptr -= 0x9C; /* move offset to match LAME header specs */
-    if (ptr + LAME_HEADER_LENGTH >= (buf + bufsize - 4)) goto exit_error;
-      if (_X_BE_32(&ptr[0x9C]) == LAME_TAG) {
-        lprintf("Lame header found\n");
-        xing->start_delay = (ptr[0xb1] << 4) | (ptr[0xb2] >> 4);
-        xing->end_delay = ((ptr[0xb2] & 0x0f) << 4) | ptr[0xb3];
-        lprintf("start delay : %d samples\n", xing->start_delay);
-        lprintf("end delay : %d samples\n", xing->end_delay);
-      }
+    /* LAME extension, see http://gabriel.mp3-tech.org/mp3infotag.html.
+     * NOTE: the byte offsets in the LAME spec refer to a Xing frame
+     * with Xing offset 36 and flags 0x000f, which is not always true. */
+    if ((ptr + 0xb4 - 0x9c - 4 <= e) && (_X_BE_32 (ptr + 0x9c - 0x9c) == LAME_TAG)) {
+      lprintf ("Lame header found\n");
+      xing->start_delay = (ptr[0xb1 - 0x9c] << 4) | (ptr[0xb2 - 0x9c] >> 4);
+      xing->end_delay = ((ptr[0xb2 - 0x9c] & 0x0f) << 4) | ptr[0xb3 - 0x9c];
+      lprintf ("start delay : %d samples\n", xing->start_delay);
+      lprintf ("end delay : %d samples\n", xing->end_delay);
+    }
   } else {
-    lprintf("Xing header not found\n");
+    lprintf ("Xing header not found\n");
   }
   return xing;
 
 exit_error:
-  lprintf("Xing header parse error\n");
-    free(xing);
+  lprintf ("Xing header parse error\n");
+    free (xing);
     return NULL;
   }
 
