@@ -2666,8 +2666,13 @@ static void ff_handle_buffer (ff_video_decoder_t *this, buf_element_t *buf) {
           video_step_to_use = 0;
         }
 
-        if (video_step_to_use && video_step_to_use != this->reported_video_step)
-          _x_stream_info_set(this->stream, XINE_STREAM_INFO_FRAME_DURATION, (this->reported_video_step = video_step_to_use));
+        if (video_step_to_use && video_step_to_use != this->reported_video_step) {
+          /* NOTE: a 1ms jitter may be the result of coarse container pts. */
+          int d = 91 + video_step_to_use - _x_stream_info_get (this->stream, XINE_STREAM_INFO_FRAME_DURATION);
+          this->reported_video_step = video_step_to_use;
+          if ((unsigned int)d >= 182)
+            _x_stream_info_set (this->stream, XINE_STREAM_INFO_FRAME_DURATION, video_step_to_use);
+        }
 
         if (this->av_frame->repeat_pict)
           img->duration = video_step_to_use * 3 / 2;
@@ -2730,8 +2735,12 @@ static void ff_decode_data (video_decoder_t *this_gen, buf_element_t *buf) {
            buf->type, buf->size, buf->decoder_flags);
 
   if (buf->decoder_flags & BUF_FLAG_FRAMERATE) {
-    this->video_step = buf->decoder_info[0];
-    _x_stream_info_set(this->stream, XINE_STREAM_INFO_FRAME_DURATION, (this->reported_video_step = this->video_step));
+    int d;
+    this->reported_video_step = this->video_step = buf->decoder_info[0];
+    /* NOTE: a 1ms jitter may be the result of coarse container pts. */
+    d = 91 + this->video_step - _x_stream_info_get (this->stream, XINE_STREAM_INFO_FRAME_DURATION);
+    if ((unsigned int)d >= 182)
+      _x_stream_info_set (this->stream, XINE_STREAM_INFO_FRAME_DURATION, this->video_step);
   }
 
   if (buf->decoder_flags & BUF_FLAG_PREVIEW) {

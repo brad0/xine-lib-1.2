@@ -817,6 +817,34 @@ static int atom_scan (     /** << return value: # of missing atoms. */
   return left;
 }
 
+static void demux_qt_set_frame_duration (demux_qt_t *this, qt_trak *trak) {
+  int n, d1, d2;
+  int64_t dur;
+  /* NOTE: demux action usually is way ahead of playback.
+   * it makes not much sense to update stream meta info in send_chunk ().
+   * but it is a good idea to set it early when we are quite sure we have
+   * a constant frame rate. */
+  if ((trak->type != MEDIA_VIDEO) || !trak->frames)
+    return;
+  n = trak->frame_count - 2;
+  if (n < 3)
+    return;
+  dur = trak->frames[n >> 1].pts /* + trak->frames[n >> 1].ptsoffs */ - (trak->frames[0].pts /* + trak->frames[0].ptsoffs */);
+  d1 = (dur + (n >> 2)) / (n >> 1);
+  if (d1 <= 0)
+    return;
+  dur = trak->frames[n].pts /* + trak->frames[n].ptsoffs */ - (trak->frames[0].pts /* + trak->frames[0].ptsoffs */);
+  d2 = (dur + (n >> 1)) / n;
+  d1 -= d2;
+  if (d1 < 0)
+    d1 = -d1;
+  if (d1 * 8 > d2)
+    return;
+  _x_stream_info_set (this->stream, XINE_STREAM_INFO_FRAME_DURATION, d2);
+  xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
+    LOG_MODULE ": set frame duration %d.\n", d2);
+}
+    
 /*
  * This function traverses through a trak atom searching for the sample
  * table atoms, which it loads into an internal trak structure.
@@ -3073,6 +3101,7 @@ static void parse_moov_atom (demux_qt_t *this, uint8_t *moov_atom) {
       this->qt.last_error = error;
       return;
     }
+    demux_qt_set_frame_duration (this, trak);
     if (trak->frame_count) {
       xprintf (this->stream->xine, XINE_VERBOSITY_DEBUG,
         "demux_qt:            start %" PRId64 "pts, %u frames.\n",
@@ -3449,6 +3478,8 @@ static int demux_qt_send_chunk(demux_plugin_t *this_gen) {
     if (trak_count == 0) {
       if (fragment_scan (this)) {
         qt_update_duration (this);
+        if (this->qt.video_trak >= 0)
+          demux_qt_set_frame_duration (this, &this->qt.traks[this->qt.video_trak]);
         this->status = DEMUX_OK;
       } else
         this->status = DEMUX_FINISHED;
@@ -3539,10 +3570,6 @@ static int demux_qt_send_chunk(demux_plugin_t *this_gen) {
       frame_duration -= trak->properties->s.video.edit_list_compensation;
       trak->properties->s.video.edit_list_compensation = 0;
     }
-
-    _x_stream_info_set(this->stream, XINE_STREAM_INFO_FRAME_DURATION,
-                         frame_duration);
-
     debug_video_demux("  qt: sending off video frame %d from offset 0x%"PRIX64", %d bytes, media id %d, %"PRId64" pts\n",
       i,
       QTF_OFFSET(trak->frames[i]),

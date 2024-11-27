@@ -1,5 +1,5 @@
 /* kate: space-indent on; indent-width 2; mixedindent off; indent-mode cstyle; remove-trailing-space on;
- * Copyright (C) 2008-2023 the xine project
+ * Copyright (C) 2008-2024 the xine project
  * Copyright (C) 2008 Christophe Thommeret <hftom@free.fr>
  *
  * This file is part of xine, a free video player.
@@ -205,6 +205,7 @@ static int vdpau_h264_alter_frame_render (void *user_data, vdec_hw_h264_frame_t 
   VdpPictureInfoH264 info;
   VdpDecoderProfile profile;
   VdpStatus st;
+  int d;
 
   if (!img)
     return 0;
@@ -327,21 +328,27 @@ static int vdpau_h264_alter_frame_render (void *user_data, vdec_hw_h264_frame_t 
     lprintf ("**********************DECODING success! - surface = %d\n",
              accel->surface);
 
+  d = 91;
+  if (frame->duration != this->reported_video_step) {
+    this->reported_video_step = frame->duration;
+    /* NOTE: a 1ms jitter may be the result of coarse container pts. */
+    d = 91 + (int)frame->duration - _x_stream_info_get (this->stream, XINE_STREAM_INFO_FRAME_DURATION);
+  }
   if ((frame->ratio != this->reported_ratio)
     || (frame->width != this->reported_width)
     || (frame->height != this->reported_height)
-    || (frame->duration != this->reported_video_step)) {
+    || ((unsigned int)d >= 182)) {
     xine_event_t event;
     xine_format_change_data_t data;
 
     this->reported_ratio = frame->ratio;
     this->reported_width = frame->width;
     this->reported_height = frame->height;
-    this->reported_video_step = frame->duration;
     _x_stream_info_set (this->stream, XINE_STREAM_INFO_VIDEO_WIDTH, frame->width);
     _x_stream_info_set (this->stream, XINE_STREAM_INFO_VIDEO_HEIGHT, frame->height);
     _x_stream_info_set (this->stream, XINE_STREAM_INFO_VIDEO_RATIO, ((double) 10000 * frame->ratio));
-    _x_stream_info_set (this->stream, XINE_STREAM_INFO_FRAME_DURATION, frame->duration);
+    if ((unsigned int)d >= 182)
+      _x_stream_info_set (this->stream, XINE_STREAM_INFO_FRAME_DURATION, frame->duration);
     _x_meta_info_set_utf8 (this->stream, XINE_META_INFO_VIDEOCODEC, "H264/AVC (vdpau_alter)");
 
     event.type = XINE_EVENT_FRAME_FORMAT_CHANGE;
