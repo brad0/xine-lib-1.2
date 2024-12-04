@@ -168,7 +168,10 @@ void faad_resetbits(bitfile *ld, int bits)
     int words = bits >> 5;
     int remainder = bits & 0x1F;
 
-    ld->bytes_left = ld->buffer_size - words*4;
+    if ((int)ld->buffer_size < words * 4)
+        ld->bytes_left = 0;
+    else
+        ld->bytes_left = ld->buffer_size - words*4;
 
     if (ld->bytes_left >= 4)
     {
@@ -270,3 +273,4 @@ void faad_initbits_rev(bitfile *ld, void *buffer,
 }
 
 /* EOF */
+
