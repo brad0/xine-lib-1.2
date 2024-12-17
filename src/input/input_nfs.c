@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2020 the xine project
+ * Copyright (C) 2000-2024 the xine project
  * Copyright (C) 2018 Petri Hintukainen <phintuka@users.sourceforge.net>
  *
  * This file is part of xine, a free video player.
@@ -134,7 +134,11 @@ static off_t _read (input_plugin_t *this_gen, void *buf_gen, off_t len)
   int rc;
 
   while (got < len) {
-    rc = nfs_read(this->nfs, this->nfsfh, len - got, buf + got);
+#ifdef LIBNFS_API_V2
+    rc = nfs_read (this->nfs, this->nfsfh, buf + got, len - got);
+#else
+    rc = nfs_read (this->nfs, this->nfsfh, len - got, buf + got);
+#endif
     if (rc <= 0) {
       if (errno == EAGAIN || errno == EINTR)
         continue;
