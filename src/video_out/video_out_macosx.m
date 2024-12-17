@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2003 the xine project
+ * Copyright (C) 2000-2024 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -350,11 +350,13 @@ static vo_driver_t *open_plugin(video_driver_class_t *driver_class, const void *
  * Class related functions.
  */
 
-static void *init_class (xine_t *xine, void *visual) {
-  macosx_class_t        *this;
-  
-  this = calloc(1, sizeof(macosx_class_t));
+static void *init_class (xine_t *xine, const void *visual) {
+  macosx_class_t *this = calloc (1, sizeof (macosx_class_t));
 
+  if (!this)
+    return NULL;
+
+  (void)visual;
   this->driver_class.open_plugin     = open_plugin;
   this->driver_class.identifier      = "MacOSX";
   this->driver_class.description     = N_("xine video output plugin for Mac OS X");
