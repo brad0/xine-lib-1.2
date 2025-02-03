@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2025 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -649,10 +649,13 @@ static int file_input_strverscmp (const char *s1, const char *s2) {
 }
 
 /*
- * Wrapper to file_input_strverscmp() for qsort() calls, which sort mrl_t type array.
+ * Wrapper to file_input_strverscmp () for qsort () calls, which sort mrl_t type array.
  */
-static int file_input_sortfiles_default (const xine_mrl_t *s1, const xine_mrl_t *s2) {
-  return(file_input_strverscmp(s1->mrl, s2->mrl));
+static int file_input_sortfiles_default (const void *a, const void *b) {
+  const xine_mrl_t *d = (const xine_mrl_t *)a;
+  const xine_mrl_t *e = (const xine_mrl_t *)b;
+
+  return file_input_strverscmp (d->mrl, e->mrl);
 }
 
 /*
@@ -735,7 +738,7 @@ static xine_mrl_t **file_input_class_get_dir (input_class_t *this_gen, const cha
   int                   num_dir_files   = 0;
   int                   num_norm_files  = 0;
   int                   num_files       = -1;
-  int                 (*func) ()        = file_input_sortfiles_default;
+  int                 (*cmp) (const void *a, const void *b) = file_input_sortfiles_default;
   int                   already_tried   = 0;
   int                   show_hidden_files;
 
@@ -914,14 +917,14 @@ static xine_mrl_t **file_input_class_get_dir (input_class_t *this_gen, const cha
     /*
      * Sort arrays
      */
-    if(num_dir_files)
-      qsort(dir_files, num_dir_files, sizeof(xine_mrl_t), func);
+    if (num_dir_files)
+      qsort (dir_files, num_dir_files, sizeof (xine_mrl_t), cmp);
 
-    if(num_hide_files)
-      qsort(hide_files, num_hide_files, sizeof(xine_mrl_t), func);
+    if (num_hide_files)
+      qsort (hide_files, num_hide_files, sizeof (xine_mrl_t), cmp);
 
-    if(num_norm_files)
-      qsort(norm_files, num_norm_files, sizeof(xine_mrl_t), func);
+    if (num_norm_files)
+      qsort (norm_files, num_norm_files, sizeof (xine_mrl_t), cmp);
 
     /*
      * Add directories entries

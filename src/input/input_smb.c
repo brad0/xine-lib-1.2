@@ -229,10 +229,13 @@ static int _strverscmp(const char *s1, const char *s2) {
 }
 
 /*
- * Wrapper to _strverscmp() for qsort() calls, which sort mrl_t type array.
+ * Wrapper to _strverscmp () for qsort () calls, which sort mrl_t type array.
  */
-static int _sortfiles_default(const xine_mrl_t *s1, const xine_mrl_t *s2) {
-  return(_strverscmp(s1->mrl, s2->mrl));
+static int smb_input_sortfiles_default (const void *a, const void *b) {
+  const xine_mrl_t *d = (const xine_mrl_t *)a;
+  const xine_mrl_t *e = (const xine_mrl_t *)b;
+
+  return file_input_strverscmp (d->mrl, e->mrl);
 }
 
 
@@ -240,7 +243,7 @@ static xine_mrl_t **smb_class_get_dir (input_class_t *this_gen,
           const char *filename, int *nFiles) {
 
 	smb_input_class_t   *this = (smb_input_class_t *) this_gen;
-	int                 (*func) ()        = _sortfiles_default;
+	int                (*cmp) (const void *a, const void *b) = smb_input_sortfiles_default;
 	int        dir;
 	int i;
 	struct smbc_dirent  *pdirent;
@@ -338,11 +341,11 @@ static xine_mrl_t **smb_class_get_dir (input_class_t *this_gen,
 		/*
 		 * Sort arrays
 		 */
-		if(num_dir_files)
-			qsort(dir_files, num_dir_files, sizeof(xine_mrl_t), func);
+		if (num_dir_files)
+			qsort (dir_files, num_dir_files, sizeof (xine_mrl_t), cmp);
 
-		if(num_norm_files)
-			qsort(norm_files, num_norm_files, sizeof(xine_mrl_t), func);
+		if (num_norm_files)
+			qsort (norm_files, num_norm_files, sizeof (xine_mrl_t), cmp);
 
 		/*
 		 * Add directories entries

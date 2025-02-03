@@ -105,9 +105,11 @@ uint8_t qmf_start_channel(uint8_t bs_start_freq, uint8_t bs_samplerate_mode,
     }
 }
 
-static int longcmp(const void *a, const void *b)
-{
-    return ((int)(*(int32_t*)a - *(int32_t*)b));
+static int longcmp (const void *a, const void *b) {
+    const int32_t *d = (const int32_t *)a;
+    const int32_t *e = (const int32_t *)b;
+
+    return (int)(*d - *e);
 }
 
 /* calculate the stop QMF channel for the master frequency band table */
