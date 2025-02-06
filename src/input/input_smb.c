@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2008-2020 the xine project
+ * Copyright (C) 2008-2025 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -235,7 +235,7 @@ static int smb_input_sortfiles_default (const void *a, const void *b) {
   const xine_mrl_t *d = (const xine_mrl_t *)a;
   const xine_mrl_t *e = (const xine_mrl_t *)b;
 
-  return file_input_strverscmp (d->mrl, e->mrl);
+  return _strverscmp (d->mrl, e->mrl);
 }
 
 
