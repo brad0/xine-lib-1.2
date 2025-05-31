@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2012 Edgar Hucek <gimli|@dark-green.com>
- * Copyright (C) 2012-2023 xine developers
+ * Copyright (C) 2012-2025 xine developers
  *
  * This file is part of xine, a free video player.
  *
@@ -1329,6 +1329,9 @@ static void vaapi_display_attribs(vaapi_driver_t *this) {
         = (this->props[VO_PROP_BRIGHTNESS].max - this->props[VO_PROP_BRIGHTNESS].min) >> 1;
     }
   }
+
+  this->props[VO_PROP_BUFS_TOTAL].min = MIN_SURFACES;
+  this->props[VO_PROP_BUFS_TOTAL].max = 50;
 }
 
 static void vaapi_set_background_color(vaapi_driver_t *this) {
@@ -2898,19 +2901,6 @@ static vo_driver_t *vaapi_open_plugin (video_driver_class_t *class_gen, const vo
   this->display                 = visual->display;
   this->screen                  = visual->screen;
   this->drawable                = visual->d;
-
-  /* number of video frames from config - register it with the default value. */
-  int frame_num = config->register_num (config, "engine.buffers.video_num_frames", MIN_SURFACES, /* default */
-       _("default number of video frames"),
-       _("The default number of video frames to request "
-         "from xine video out driver. Some drivers will "
-         "override this setting with their own values."),
-      20, NULL, NULL);
-
-  /* now make sure we have at least 22 frames, to prevent
-   * locks with vdpau_h264 */
-  if (frame_num < MIN_SURFACES)
-    config->update_num (config,"engine.buffers.video_num_frames", MIN_SURFACES);
 
 #ifdef ENABLE_VA_GLX
   /* This is not really live switchable. */

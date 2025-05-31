@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2023 the xine project
+ * Copyright (C) 2000-2025 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -52,7 +52,7 @@
 
 #include "xine_private.h"
 
-#define NUM_FRAME_BUFFERS          15
+#define NUM_FRAME_BUFFERS          22
 #define DEFAULT_FRAME_DURATION   3000    /* 30 frames per second */
 
 /* wait this delay if the first frame is still referenced */
@@ -3299,14 +3299,24 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
 
   /* check driver's limit and use the smaller value */
   {
-    int i = driver->get_property (driver, VO_PROP_MAX_NUM_FRAMES);
-    if (i && i < num_frame_buffers)
-      num_frame_buffers = i;
+    int _min = 0, _max = 0;
+    driver->get_property_min_max (driver, VO_PROP_BUFS_TOTAL, &_min, &_max);
+    if ((_min <= 0) || (_max < _min)) {
+      _min = 5;
+      _max = driver->get_property (driver, VO_PROP_MAX_NUM_FRAMES);
+      if (_max <= 5)
+        _max = 5;
+    }
+    if (num_frame_buffers > _max)
+      num_frame_buffers = _max;
+    else if (num_frame_buffers < _min)
+      num_frame_buffers = _min;
+    /* we need at least 5 frames */
+    if (num_frame_buffers < 5)
+      num_frame_buffers = 5;
+    xprintf (&this->xine->x, XINE_VERBOSITY_DEBUG,
+      "video_out: using %d of (%d ... %d) frames.\n", num_frame_buffers, _min, _max);
   }
-
-  /* we need at least 5 frames */
-  if (num_frame_buffers<5)
-    num_frame_buffers = 5;
 
   /* init frame usage stats */
   this->frames_total = num_frame_buffers;

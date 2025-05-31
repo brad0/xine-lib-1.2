@@ -1,6 +1,6 @@
 
 /*
- * Copyright (C) 2007-2018 the xine project
+ * Copyright (C) 2007-2025 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -380,7 +380,7 @@ static int raw_get_property (vo_driver_t *this_gen, int property)
   case VO_PROP_ASPECT_RATIO:
     return XINE_VO_ASPECT_AUTO;
   case VO_PROP_MAX_NUM_FRAMES:
-    return 15;
+    return 22;
   case VO_PROP_BRIGHTNESS:
     return 0;
   case VO_PROP_CONTRAST:

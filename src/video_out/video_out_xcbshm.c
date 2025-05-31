@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2018 the xine project
+ * Copyright (C) 2000-2025 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -859,7 +859,7 @@ static int xshm_get_property (vo_driver_t *this_gen, int property) {
   case VO_PROP_ASPECT_RATIO:
     return this->sc.user_ratio;
   case VO_PROP_MAX_NUM_FRAMES:
-    return 15;
+    return 22;
   case VO_PROP_BRIGHTNESS:
     return this->brightness;
   case VO_PROP_CONTRAST:
