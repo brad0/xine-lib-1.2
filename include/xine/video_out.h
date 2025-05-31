@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2025 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -280,7 +280,7 @@ struct xine_video_port_s {
 #define VO_PROP_OUTPUT_YOFFSET        22 /* read-only */
 #define VO_PROP_SHARPNESS             24
 #define VO_PROP_NOISE_REDUCTION       25
-#define VO_PROP_BUFS_TOTAL            26 /* read-only */
+#define VO_PROP_BUFS_TOTAL            26 /* read-only. min/max if set override VO_PROP_MAX_NUM_FRAMES. */
 #define VO_PROP_BUFS_FREE             27 /* read-only */
 #define VO_PROP_MAX_VIDEO_WIDTH       28 /* read-only */
 #define VO_PROP_MAX_VIDEO_HEIGHT      29 /* read-only */

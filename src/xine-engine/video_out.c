@@ -3304,8 +3304,8 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
     if ((_min <= 0) || (_max < _min)) {
       _min = 5;
       _max = driver->get_property (driver, VO_PROP_MAX_NUM_FRAMES);
-      if (_max <= 5)
-        _max = 5;
+      if (_max < 5)
+        _max = 100; /* driver max not set, dont blow out mem. */
     }
     if (num_frame_buffers > _max)
       num_frame_buffers = _max;
