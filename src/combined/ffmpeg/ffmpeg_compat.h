@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2024 the xine project
+ * Copyright (C) 2000-2025 the xine project
  *
  * This file is part of xine, a unix video player.
  *
@@ -318,5 +318,21 @@
 #else /* defined(LIBAVCODEC_VERSION_INT) */
 #  error avcodec.h must be included first !
 #endif /* defined(LIBAVCODEC_VERSION_INT) */
+
+#if LIBAVUTIL_VERSION_INT >= XFF_INT_VERSION(58,7,0)
+#  define XFF_FRAME_IS_INTERLACED(_frame) ((_frame)->flags & AV_FRAME_FLAG_INTERLACED)
+#  define XFF_FRAME_IS_TOP_FIELD_FIRST(_frame) ((_frame)->flags & AV_FRAME_FLAG_TOP_FIELD_FIRST)
+#  define XFF_FRAME_IS_KEY(_frame) ((_frame)->flags & AV_FRAME_FLAG_KEY)
+#else
+#  define XFF_FRAME_IS_INTERLACED(_frame) ((_frame)->interlaced_frame)
+#  define XFF_FRAME_IS_TOP_FIELD_FIRST(_frame) ((_frame)->top_field_first)
+#  define XFF_FRAME_IS_KEY(_frame) ((_frame)->key_frame)
+#endif
+
+#if LIBAVCODEC_VERSION_INT >= XFF_INT_VERSION(60,0,0)
+#  define XFF_FRAME_RATE 2 /* AV_CODEC_PROP_FIELDS */
+#else
+#  define XFF_FRAME_RATE 1 /* AVCodecContext.ticks_per_frame */
+#endif
 
 #endif /* XINE_AVCODEC_COMPAT_H */
