@@ -61,7 +61,7 @@
 #include "ffmpeg_compat.h"
 
 #if XFF_FRAME_RATE == 2
-#  include <avcodec/codec_desc.h>
+#  include <libavcodec/codec_desc.h>
 #endif
 
 #if LIBAVCODEC_VERSION_INT >= XFF_INT_VERSION(59,0,100)
