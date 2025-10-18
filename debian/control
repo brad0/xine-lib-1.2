@@ -6,7 +6,6 @@ Build-Depends: debhelper (>= 5.0.1), binutils (>= 2.12.90.0.9), pkg-config,
 	automake | automaken, autoconf, libtool, autopoint,
 	libavcodec-dev (>= 0.cvs20080206) | libavcodeccvs-dev,
 	libavformat-dev (>= 0.cvs20080206) | libavformatcvs-dev,
-	libpostproc-dev (>= 0.cvs20080206) | libpostproccvs-dev,
 	libavutil-dev (>= 0.cvs20080206) | libavutilcvs-dev,
 	libxcb-xv0-dev, libxcb-shm0-dev, libxcb-shape0-dev,
 	libxinerama-dev, libxv-dev, libxvmc-dev, libxt-dev,
@@ -27,6 +26,7 @@ Build-Depends: debhelper (>= 5.0.1), binutils (>= 2.12.90.0.9), pkg-config,
 	libmad0-dev, libmpcdec-dev, libcdio-dev, libvcdinfo-dev,
 	libdvdnav-dev, libdvdread-dev, libbluray-dev,
 	zlib1g-dev, w3m, xmlto, librsvg2-bin
+Build-Recommends: libpostproc-dev (>= 0.cvs20080206) | libpostproccvs-dev
 Standards-Version: 3.7.2
 
 Package: libxine2-dev
@@ -107,3 +107,4 @@ Description: the xine video/media player library, debug data
  interpret core dumps. The data is installed in /usr/lib/debug.
  .
  Most people will not need this package.
+
