@@ -141,6 +141,9 @@ typedef struct {
      * and check manually now and then while running idle. */
     vo_frame_t            **frames;
     xine_stream_private_t **img_streams;
+    /* nasty kludge for xine_get_next_video_frame (), avoiding -Wclobbered through
+     * pthread_cleanup_* (). */
+    int                     stop;
   } display_queue;
 
   /* Render thread privates. Other threads may _read_ integers, without freshness
@@ -924,10 +927,9 @@ static void vo_list_flush (vos_t *this, vo_frame_t *f) {
   vo_free_append_list (this, list, add, n);
 }
 
+/* call with display_queue.mutex locked, will unlock it. */
 static void vo_manual_flush (vos_t *this) {
-  vo_frame_t *f;
-  pthread_mutex_lock (&this->display_queue.mutex);
-  f = this->display_queue.first;
+  vo_frame_t *f = this->display_queue.first;
   this->display_queue.first = NULL;
   this->display_queue.add   = &this->display_queue.first;
   this->display_queue.num_buffers = 0;
@@ -2685,12 +2687,19 @@ static void *video_out_loop (void *this_gen) {
  * consume video frames
  */
 
+static void vo_mutex_cleanup (void *mutex) {
+  pthread_mutex_unlock ((pthread_mutex_t *) mutex);
+}
+
 int xine_get_next_video_frame (xine_video_port_t *this_gen, xine_video_frame_t *frame) {
   vos_t *this = (vos_t *)this_gen;
-  vo_frame_t *img;
+  vo_frame_t *img = NULL;
   struct timespec now = {0, 990000000};
 
   pthread_mutex_lock (&this->display_queue.mutex);
+  this->display_queue.stop = 0;
+  /* NOTE: ptrhread_cleanup_* () may be macros that need match exactly at the same level. */
+  pthread_cleanup_push (vo_mutex_cleanup, (void *) &this->display_queue.mutex);
 
   while (!this->display_queue.first) {
     {
@@ -2698,8 +2707,8 @@ int xine_get_next_video_frame (xine_video_port_t *this_gen, xine_video_frame_t *
       if (stream && (stream->s.video_fifo->fifo_size == 0)
         && (stream->demux.plugin->get_status (stream->demux.plugin) != DEMUX_OK)) {
         /* no further data can be expected here */
-        pthread_mutex_unlock (&this->display_queue.mutex);
-        return 0;
+        this->display_queue.stop = 1;
+        break;
       }
     }
 
@@ -2722,8 +2731,12 @@ int xine_get_next_video_frame (xine_video_port_t *this_gen, xine_video_frame_t *
    * remove frame from display queue and return it
    */
 
-  img = vo_display_queue_pop_int (this);
+  pthread_cleanup_pop (0);
+  img = this->display_queue.stop ? NULL : vo_display_queue_pop_int (this);
+  this->display_queue.stop = 0;
   pthread_mutex_unlock(&this->display_queue.mutex);
+  if (!img)
+    return 0;
 
   frame->vpts         = img->vpts;
   frame->duration     = img->duration;
@@ -2914,7 +2927,6 @@ static int vo_set_property (xine_video_port_t *this_gen, int property, int value
       if (this->grab_only) {
         /* discard buffers here because we have no output thread. */
         vo_manual_flush (this);
-        pthread_mutex_unlock (&this->display_queue.mutex);
       } else {
         pthread_mutex_unlock (&this->display_queue.mutex);
         if (ret == 1) {
@@ -3205,8 +3217,8 @@ static void vo_enable_overlay (xine_video_port_t *this_gen, int overlay_enabled)
 static void vo_flush (xine_video_port_t *this_gen) {
   vos_t      *this = (vos_t *) this_gen;
 
+  pthread_mutex_lock (&this->display_queue.mutex);
   if (this->video_loop_running) {
-    pthread_mutex_lock (&this->display_queue.mutex);
     this->display_queue.discard_frames++;
     vo_wait_flush (this);
     if (this->display_queue.discard_frames > 0)
@@ -3241,7 +3253,6 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
   this->num_frames_delivered  = 0;
   this->num_frames_skipped    = 0;
   this->num_frames_discarded  = 0;
-  this->grab_only             = 0;
   this->video_opened          = 0;
   this->video_loop_running    = 0;
   this->trigger_drawing.draw  = 0;
@@ -3265,6 +3276,7 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
   this->clock  = xine->clock;
   this->driver = driver;
   this->display_queue.flushed = 1;
+  this->grab_only             = !!grabonly;
 
   this->vo.open                  = vo_open;
   this->vo.get_frame             = vo_get_frame;
@@ -3422,11 +3434,7 @@ xine_video_port_t *_x_vo_new_port (xine_t *xine, vo_driver_t *driver, int grabon
       "were not scheduled for display in time, xine sends a notification."),
     20, video_out_set_warn_discarded_threshold, this);
 
-  if (grabonly) {
-
-    this->grab_only = 1;
-
-  } else {
+  if (!this->grab_only) {
 
     pthread_attr_t pth_attrs;
     int            err;
