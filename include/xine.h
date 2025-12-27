@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2023 the xine project
+ * Copyright (C) 2000-2025 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -354,6 +354,7 @@ int  xine_get_param (xine_stream_t *stream, int param) XINE_PROTECTED;
 #define XINE_PARAM_EARLY_FINISHED_EVENT   31 /* send event when demux finish*/
 #define XINE_PARAM_GAPLESS_SWITCH         32 /* next stream only gapless swi*/
 #define XINE_PARAM_DELAY_FINISHED_EVENT   33 /* 1/10sec,0=>disable,-1=>forev*/
+#define XINE_PARAM_AUDIO_STEREO_LEVEL     34 /* -50 (mono) .. 0 (normal), .. 50 (wide) */
 
 /*
  * speed values for XINE_PARAM_SPEED parameter.

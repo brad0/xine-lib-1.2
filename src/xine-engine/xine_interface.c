@@ -491,6 +491,13 @@ void xine_set_param (xine_stream_t *s, int param, int value) {
     xine->port_ticket->release (xine->port_ticket, 1);
     break;
 
+  case XINE_PARAM_AUDIO_STEREO_LEVEL:
+    xine->port_ticket->acquire (xine->port_ticket, 1);
+    if (stream->s.audio_out)
+      stream->s.audio_out->set_property (stream->s.audio_out, AO_PROP_STEREO_LEVEL, value);
+    xine->port_ticket->release (xine->port_ticket, 1);
+    break;
+
   case XINE_PARAM_AUDIO_AMP_LEVEL:
     if (xine->audio_lin_levels) {
       static const uint8_t tab_lin_log_10[201] = {
@@ -744,6 +751,15 @@ int xine_get_param (xine_stream_t *s, int param) {
       ret = -1;
     else
       ret = stream->s.audio_out->get_property (stream->s.audio_out, AO_PROP_COMPRESSOR);
+    xine->port_ticket->release (xine->port_ticket, 1);
+    break;
+
+  case XINE_PARAM_AUDIO_STEREO_LEVEL:
+    xine->port_ticket->acquire (xine->port_ticket, 1);
+    if (!stream->s.audio_out)
+      ret = -1;
+    else
+      ret = stream->s.audio_out->get_property (stream->s.audio_out, AO_PROP_STEREO_LEVEL);
     xine->port_ticket->release (xine->port_ticket, 1);
     break;
 

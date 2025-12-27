@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2000-2022 the xine project
+ * Copyright (C) 2000-2025 the xine project
  *
  * This file is part of xine, a free video player.
  *
@@ -343,6 +343,9 @@ typedef struct {
   double          compression_factor_max; /* user limit on compression */
   double          amp_factor;
   int             amp_level;
+  struct {
+    int32_t       a, b, val;
+  }               stereo;
 
   /* 10-band equalizer */
 
@@ -1466,6 +1469,20 @@ int _x_ao_channels2mode (int channels) {
   return modes[(channels >= 0) && (channels < 9) ? channels : 0];
 }
 
+static void audio_filter_stereo (aos_t *this, int16_t *mem, int num_frames) {
+  int i;
+
+  if (this->in_channels != 2)
+    return;
+  for (i = 0; i < 2 * num_frames; i += 2) {
+    int vl = ((int32_t)mem[i] * this->stereo.a + (int32_t)mem[i + 1] * this->stereo.b) >> 16;
+    int vr = ((int32_t)mem[i + 1] * this->stereo.a + (int32_t)mem[i] * this->stereo.b) >> 16;
+
+    mem[i] = vl;
+    mem[i + 1] = vr;
+  }
+}
+
 static void audio_filter_compress (aos_t *this, int16_t *mem, int num_frames) {
 
   int    i, maxs;
@@ -1626,7 +1643,8 @@ static audio_buffer_t* prepare_samples( aos_t *this, audio_buffer_t *buf) {
     if (this->do_amp)
       audio_filter_amp (this, buf->mem, buf->num_frames);
   }
-
+  if (this->stereo.val && (this->input.bits == 16))
+    audio_filter_stereo (this, buf->mem, buf->num_frames);
 
   /*
    * resample and output audio data
@@ -2827,6 +2845,10 @@ static int ao_get_property (xine_audio_port_t *this_gen, int property) {
     ret = this->amp_mute;
     break;
 
+  case AO_PROP_STEREO_LEVEL:
+    ret = this->stereo.val;
+    break;
+
   case AO_PROP_EQ_30HZ:
   case AO_PROP_EQ_60HZ:
   case AO_PROP_EQ_125HZ:
@@ -2912,6 +2934,31 @@ static int ao_set_property (xine_audio_port_t *this_gen, int property, int value
     ret = this->amp_mute = value;
 
     this->do_amp = (this->amp_factor != 1.0 || this->amp_mute);
+    break;
+
+  case AO_PROP_STEREO_LEVEL:
+    {
+#if 0
+      static const uint16_t tab_stereo[51] = {
+            0,     1,     2,     2,     2,     3,     3,     4,     5,     6,
+            8,    10,    12,    15,    18,    23,    28,    34,    42,    52,
+           64,    79,    97,   119,   147,   181,   223,   274,   338,   416,
+          512,   630,   776,   955,  1176,  1448,  1783,  2195,  2702,  3327,
+         4096,  5043,  6208,  7643,  9410, 11585, 14263, 17560, 21619, 26616,
+        32768
+      };
+#endif
+      ret = this->stereo.val = (value < -50) ? -50 : (value > 50) ? 50 : value;
+      value = ((ret + 50) * 65536 + 50) / 100;
+      this->stereo.a = 32768 + value;
+      this->stereo.b = 32768 - value;
+      /* widening the stereo may overshoot, reduce level a bit. */
+      if (ret > 0) {
+        value = 16384 - (8192 * ret + 25) / 50;
+        this->stereo.a = (this->stereo.a * value + 8192) >> 14;
+        this->stereo.b = (this->stereo.b * value + ((this->stereo.b < 0) ? -8192 : 8192)) >> 14;
+      }
+    }
     break;
 
   case AO_PROP_EQ_30HZ:
@@ -3380,3 +3427,4 @@ xine_audio_port_t *_x_ao_new_port (xine_t *xine, ao_driver_t *driver,
   this->xine->x.clock->register_speed_change_callback (this->xine->x.clock, ao_speed_change_cb, this);
   return &this->ao;
 }
+
