@@ -652,7 +652,6 @@ static int _mad_fixed_2_db (mad_fixed_t v) {
 }
 
 static void mad_dispose (audio_decoder_t *this_gen) {
-
   mad_decoder_t *this = xine_container_of(this_gen, mad_decoder_t, audio_decoder);
 
   mad_synth_finish (&this->synth);
@@ -677,7 +676,15 @@ static void mad_dispose (audio_decoder_t *this_gen) {
       (int)this->peak, s, peak / 10, peak % 10);
   }
 
+  this->xstream->xine->config->unregister_callbacks (this->xstream->xine->config,
+    "audio.processing.mad_declip", NULL, this, sizeof (*this));
+
   free (this_gen);
+}
+
+static void mad_declip_cb (void *user_data, xine_cfg_entry_t *entry) {
+  mad_decoder_t *this = (mad_decoder_t *)user_data;
+  this->declip = entry->num_value;
 }
 
 static audio_decoder_t *open_plugin (audio_decoder_class_t *class_gen, xine_stream_t *stream) {
@@ -718,6 +725,14 @@ static audio_decoder_t *open_plugin (audio_decoder_class_t *class_gen, xine_stre
   this->audio_decoder.dispose       = mad_dispose;
 
   this->xstream = stream;
+
+  this->declip = this->xstream->xine->config->register_bool (this->xstream->xine->config,
+    "audio.processing.mad_declip", 0,
+    _("MAD audio always declip"),
+    _("Some MPEG audio tracks are encoded too loud and thus play distorted.\n"
+      "MAD will auto activate a -2.5dB declip filter when needed.\n"
+      "Tf you dont like that volume jump while playing, turn on here."),
+    10, mad_declip_cb, this);
 
   mad_synth_init  (&this->synth);
   mad_stream_init (&this->stream);
