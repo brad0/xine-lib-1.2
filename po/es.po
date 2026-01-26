@@ -10,7 +10,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib.hg\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2023-07-06 13:04+0200\n"
+"POT-Creation-Date: 2026-01-25 20:03+0100\n"
 "PO-Revision-Date: 2008-04-02 01:05+0200\n"
 "Last-Translator: Carlos E. R. M. <carloser@users.sourceforge.net>\n"
 "Language-Team: Spanish <none>\n"
@@ -171,6 +171,17 @@ msgstr ""
 #, fuzzy
 msgid "Linear PCM audio decoder plugin"
 msgstr "complemento decodificador de audio dv"
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid "MAD audio always declip"
+msgstr ""
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid ""
+"Some MPEG audio tracks are encoded too loud and thus play distorted.\n"
+"MAD will auto activate a -2.5dB declip filter when needed.\n"
+"Tf you dont like that volume jump while playing, turn on here."
+msgstr ""
 
 #: src/audio_dec/xine_mad_decoder.c
 #, fuzzy
@@ -5665,20 +5676,6 @@ msgid ""
 "video_out_vaapi: driver does not support \"%s\" colourspace conversion mode\n"
 msgstr ""
 
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid "default number of video frames"
-msgstr "número por defecto de marcos de vídeo"
-
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid ""
-"The default number of video frames to request from xine video out driver. "
-"Some drivers will override this setting with their own values."
-msgstr ""
-"El número por omisión de cuadros de vídeo a pedir del manejador de vídeo de "
-"salida. Algunos manejadores invalidará este ajuste con sus propios valores."
-
 #: src/video_out/video_out_vaapi.c
 msgid "vaapi: opengl output rendering"
 msgstr ""
@@ -5850,6 +5847,18 @@ msgid ""
 "noise+sharpnessRestrict noise and sharpness properties.\n"
 "\n"
 msgstr ""
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid "default number of video frames"
+msgstr "número por defecto de marcos de vídeo"
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid ""
+"The default number of video frames to request from xine video out driver. "
+"Some drivers will override this setting with their own values."
+msgstr ""
+"El número por omisión de cuadros de vídeo a pedir del manejador de vídeo de "
+"salida. Algunos manejadores invalidará este ajuste con sus propios valores."
 
 #: src/video_out/video_out_vdpau.c
 msgid "vdpau: take snapshots as shown on the screen"

@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: it\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2023-07-06 13:04+0200\n"
+"POT-Creation-Date: 2026-01-25 20:03+0100\n"
 "PO-Revision-Date: 2007-12-24 16:09+0100\n"
 "Last-Translator: Diego 'Flameeyes' Pettenò <flameeyes@gentoo.org>\n"
 "Language-Team: Italian\n"
@@ -162,6 +162,17 @@ msgstr ""
 #, fuzzy
 msgid "Linear PCM audio decoder plugin"
 msgstr "plugin di uscita audio per xine su file"
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid "MAD audio always declip"
+msgstr ""
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid ""
+"Some MPEG audio tracks are encoded too loud and thus play distorted.\n"
+"MAD will auto activate a -2.5dB declip filter when needed.\n"
+"Tf you dont like that volume jump while playing, turn on here."
+msgstr ""
 
 #: src/audio_dec/xine_mad_decoder.c
 msgid "libmad based mpeg audio layer 1/2/3 decoder plugin"
@@ -5453,20 +5464,6 @@ msgid ""
 "video_out_vaapi: driver does not support \"%s\" colourspace conversion mode\n"
 msgstr ""
 
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid "default number of video frames"
-msgstr "numero predefinito di frame video"
-
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid ""
-"The default number of video frames to request from xine video out driver. "
-"Some drivers will override this setting with their own values."
-msgstr ""
-"Il numero predefinito di frame video da richiedere dal driver di uscita "
-"video. Alcuni driver rimpiazzeranno questa impostazione con il loro valore."
-
 #: src/video_out/video_out_vaapi.c
 msgid "vaapi: opengl output rendering"
 msgstr ""
@@ -5638,6 +5635,18 @@ msgid ""
 "noise+sharpnessRestrict noise and sharpness properties.\n"
 "\n"
 msgstr ""
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid "default number of video frames"
+msgstr "numero predefinito di frame video"
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid ""
+"The default number of video frames to request from xine video out driver. "
+"Some drivers will override this setting with their own values."
+msgstr ""
+"Il numero predefinito di frame video da richiedere dal driver di uscita "
+"video. Alcuni driver rimpiazzeranno questa impostazione con il loro valore."
 
 #: src/video_out/video_out_vdpau.c
 msgid "vdpau: take snapshots as shown on the screen"

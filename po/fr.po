@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.1.9\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2023-07-06 13:04+0200\n"
+"POT-Creation-Date: 2026-01-25 20:03+0100\n"
 "PO-Revision-Date: 2014-03-11 23:17+0100\n"
 "Last-Translator: Xavier Bachelot <xavier@bachelot.org>\n"
 "Language-Team: french <fr@li.org>\n"
@@ -154,6 +154,17 @@ msgstr ""
 #, fuzzy
 msgid "Linear PCM audio decoder plugin"
 msgstr "plugin de décodage audio dv"
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid "MAD audio always declip"
+msgstr ""
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid ""
+"Some MPEG audio tracks are encoded too loud and thus play distorted.\n"
+"MAD will auto activate a -2.5dB declip filter when needed.\n"
+"Tf you dont like that volume jump while playing, turn on here."
+msgstr ""
 
 #: src/audio_dec/xine_mad_decoder.c
 #, fuzzy
@@ -5123,18 +5134,6 @@ msgid ""
 "video_out_vaapi: driver does not support \"%s\" colourspace conversion mode\n"
 msgstr ""
 
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid "default number of video frames"
-msgstr "nombre par défaut de trames vidéo"
-
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid ""
-"The default number of video frames to request from xine video out driver. "
-"Some drivers will override this setting with their own values."
-msgstr ""
-
 #: src/video_out/video_out_vaapi.c
 msgid "vaapi: opengl output rendering"
 msgstr ""
@@ -5305,6 +5304,16 @@ msgid ""
 "\n"
 "noise+sharpnessRestrict noise and sharpness properties.\n"
 "\n"
+msgstr ""
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid "default number of video frames"
+msgstr "nombre par défaut de trames vidéo"
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid ""
+"The default number of video frames to request from xine video out driver. "
+"Some drivers will override this setting with their own values."
 msgstr ""
 
 #: src/video_out/video_out_vdpau.c

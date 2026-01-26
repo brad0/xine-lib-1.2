@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.2.13-20230125hg15249\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2023-07-06 13:04+0200\n"
+"POT-Creation-Date: 2026-01-25 20:03+0100\n"
 "PO-Revision-Date: 2023-02-19 19:27+0100\n"
 "Last-Translator: Ronald Stroethoff <stroet43@zonnet.nl>\n"
 "Language-Team: Dutch <kde-i18n-nl@kde.org>\n"
@@ -161,6 +161,17 @@ msgstr ""
 #: src/audio_dec/xine_lpcm_decoder.c
 msgid "Linear PCM audio decoder plugin"
 msgstr "Lineaire PCM audio decoder"
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid "MAD audio always declip"
+msgstr ""
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid ""
+"Some MPEG audio tracks are encoded too loud and thus play distorted.\n"
+"MAD will auto activate a -2.5dB declip filter when needed.\n"
+"Tf you dont like that volume jump while playing, turn on here."
+msgstr ""
 
 #: src/audio_dec/xine_mad_decoder.c
 msgid "libmad based mpeg audio layer 1/2/3 decoder plugin"
@@ -5530,20 +5541,6 @@ msgid ""
 msgstr ""
 "video_out_vaapi: Driver kan geen \"%s\" kleurruimteconversie uitvoeren\n"
 
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid "default number of video frames"
-msgstr "Standaard aantal videobeelden"
-
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid ""
-"The default number of video frames to request from xine video out driver. "
-"Some drivers will override this setting with their own values."
-msgstr ""
-"Het standaard aantal videobeelden die van xine videodrivers worden gevraagd. "
-"Sommige drivers overschrijven dit met hun eigen waarden."
-
 #: src/video_out/video_out_vaapi.c
 msgid "vaapi: opengl output rendering"
 msgstr "vaapi: Weergave via OpenGL"
@@ -5760,6 +5757,18 @@ msgstr ""
 "\n"
 "noise+sharpness\n"
 "Ruis vermindering en verscherpen alleen bij SD.\n"
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid "default number of video frames"
+msgstr "Standaard aantal videobeelden"
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid ""
+"The default number of video frames to request from xine video out driver. "
+"Some drivers will override this setting with their own values."
+msgstr ""
+"Het standaard aantal videobeelden die van xine videodrivers worden gevraagd. "
+"Sommige drivers overschrijven dit met hun eigen waarden."
 
 #: src/video_out/video_out_vdpau.c
 msgid "vdpau: take snapshots as shown on the screen"
