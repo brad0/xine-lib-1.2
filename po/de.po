@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: xine-lib 1.2.2\n"
 "Report-Msgid-Bugs-To: xine-devel@lists.sourceforge.net\n"
-"POT-Creation-Date: 2023-07-06 13:04+0200\n"
+"POT-Creation-Date: 2026-01-25 20:03+0100\n"
 "PO-Revision-Date: 2023-01-16 17:45+0100\n"
 "Last-Translator: Torsten Jager <t.jager@gmx.de>\n"
 "Language-Team: German <kde-i18n-de@kde.org>\n"
@@ -165,6 +165,22 @@ msgstr ""
 #: src/audio_dec/xine_lpcm_decoder.c
 msgid "Linear PCM audio decoder plugin"
 msgstr "Linear PCM Audio Dekoder"
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid "MAD audio always declip"
+msgstr "MAD Tonpegel immer absenken"
+
+#: src/audio_dec/xine_mad_decoder.c
+msgid ""
+"Some MPEG audio tracks are encoded too loud and thus play distorted.\n"
+"MAD will auto activate a -2.5dB declip filter when needed.\n"
+"Tf you dont like that volume jump while playing, turn on here."
+msgstr ""
+"Manche MPEG Tonspuren sind zu laut aufgenommen und klingen deshalb "
+"verzerrt.\n"
+"MAD fügt bei Bedarf automatisch ein -2.5dB Filter ein.\n"
+"Falls Sie dieser Lautstärkesprung beim Abspielen stört, schalten Sie hier "
+"ein."
 
 #: src/audio_dec/xine_mad_decoder.c
 msgid "libmad based mpeg audio layer 1/2/3 decoder plugin"
@@ -5473,21 +5489,6 @@ msgid ""
 msgstr ""
 "video_out_vaapi: Treiber unterstützt keine \"%s\" Farbraumkonvertierung\n"
 
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid "default number of video frames"
-msgstr "Standardanzahl von Videobildern"
-
-#: src/video_out/video_out_vaapi.c src/video_out/video_out_vdpau.c
-#: src/xine-engine/video_out.c
-msgid ""
-"The default number of video frames to request from xine video out driver. "
-"Some drivers will override this setting with their own values."
-msgstr ""
-"Die Standardanzahl von Videobildern, die vom xine Videoausgabetreiber "
-"angefordert werden. Einige Treiber überschreiben diese Einstellung mit ihren "
-"eigenen Werten."
-
 #: src/video_out/video_out_vaapi.c
 msgid "vaapi: opengl output rendering"
 msgstr "vaapi: Ausgabe über OpenGL"
@@ -5696,6 +5697,19 @@ msgstr ""
 "\n"
 "noise+sharpness\n"
 "Rauschminderung und Schärfen nur bei SD.\n"
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid "default number of video frames"
+msgstr "Standardanzahl von Videobildern"
+
+#: src/video_out/video_out_vdpau.c src/xine-engine/video_out.c
+msgid ""
+"The default number of video frames to request from xine video out driver. "
+"Some drivers will override this setting with their own values."
+msgstr ""
+"Die Standardanzahl von Videobildern, die vom xine Videoausgabetreiber "
+"angefordert werden. Einige Treiber überschreiben diese Einstellung mit ihren "
+"eigenen Werten."
 
 #: src/video_out/video_out_vdpau.c
 msgid "vdpau: take snapshots as shown on the screen"
